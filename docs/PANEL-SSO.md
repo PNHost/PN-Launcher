@@ -2,10 +2,12 @@
 
 The launcher's **Hosting** page connects through the panel's own Planet Nation sign-in at `/auth/planetnation`. It never stores a panel API key, so the panel has to have this sign-in installed.
 
+> **Planet Nation's panel** (`https://client.planetnation.org`) already has it installed and configured in **Admin → Settings → Login**. The rest of this page is for other panels, or for troubleshooting.
+
 ## Check whether it's installed
 
 ```bash
-curl -sI https://panel.planetnation.org/auth/planetnation | grep -iE "^HTTP|^location"
+curl -sI https://client.planetnation.org/auth/planetnation | grep -iE "^HTTP|^location"
 ```
 
 | Result | Meaning |
@@ -17,7 +19,7 @@ curl -sI https://panel.planetnation.org/auth/planetnation | grep -iE "^HTTP|^loc
 
 Follow **"Adding it to a Pterodactyl panel"** in the Planet Nation Login docs (steps 1–8):
 
-1. Register the panel as a login app: type **Website with a server**, **Trusted**, return address `https://panel.planetnation.org/auth/planetnation/callback`.
+1. Register the panel as a login app: type **Website with a server**, **Trusted**, return address `https://client.planetnation.org/auth/planetnation/callback`.
 2. Add `PLANETNATION_*` to the panel's `.env`, and the `planetnation` block to `config/services.php`.
 3. Run the migration that adds `users.planetnation_id`.
 4. Add `app/Http/Controllers/Auth/PlanetNationController.php`.

@@ -65,7 +65,7 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
       await wait(1500);
       return { instance: { id: "modpack", name: args.name, mc_version: "1.20.1", loader: "forge", path: "/demo/mp" }, handed_to_prism: false };
     case "panel_status":
-      return { connected: panel, url: "https://panel.planetnation.org", account: panel ? { username: "jedijon", email: "player@example.com", admin: true } : null };
+      return { connected: panel, url: "https://client.planetnation.org", account: panel ? { username: "jedijon", email: "player@example.com", admin: true } : null };
     case "panel_connect":
       await wait(800);
       panel = true;

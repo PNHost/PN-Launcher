@@ -23,7 +23,7 @@ The official ID is already the default in `src-tauri/src/config.rs`. To build wi
 PN_CLIENT_ID=pn_xxxxxxxx npm run tauri build
 ```
 
-Optional build-time overrides: `PN_ISSUER` (default `https://planetnation.org`) and `PN_PANEL_URL` (default `https://panel.planetnation.org`).
+Optional build-time overrides: `PN_ISSUER` (default `https://planetnation.org`) and `PN_PANEL_URL` (default `https://client.planetnation.org`).
 
 ## 3. Game panel
 

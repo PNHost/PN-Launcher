@@ -29,7 +29,7 @@ pub const PN_REDIRECT_SCHEME: &str = "org.planetnation.launcher";
 pub const PN_SCOPES: &str = "openid profile email";
 
 /// Planet Nation game panel (Pterodactyl-based, already uses Planet Nation SSO).
-pub const PANEL_URL: &str = env_or(option_env!("PN_PANEL_URL"), "https://panel.planetnation.org");
+pub const PANEL_URL: &str = env_or(option_env!("PN_PANEL_URL"), "https://client.planetnation.org");
 
 /// Prism Launcher metadata server — lists every Minecraft Java version and every loader version.
 pub const PRISM_META: &str = "https://meta.prismlauncher.org/v1";

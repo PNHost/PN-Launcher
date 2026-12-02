@@ -164,6 +164,12 @@ pub async fn panel_connect(app: AppHandle, state: State<'_, AppState>) -> Result
                 }
                 return;
             }
+            if on_panel && u.path().starts_with("/auth/login/checkpoint") {
+                // Two-factor step after Planet Nation sign-in: let the user enter their code.
+                let _ = wv.show();
+                let _ = wv.set_focus();
+                return;
+            }
             if on_panel && u.path().starts_with("/auth/login") {
                 // Panel showed its login page — usually an error flash (e.g. 2FA account). Show it.
                 let _ = wv.show();

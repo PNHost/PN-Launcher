@@ -29,7 +29,7 @@ src-tauri/
 |---|---|---|
 | Server list, mods, shaders, resource packs, modpacks, changelog, skins | UI (`fetch`, CORS is open) | `planetnation.org/api/*` |
 | Sign-in | Rust | `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, `/oauth/logout` |
-| Game panel | Rust (session in memory) | `panel.planetnation.org/api/client/*` + Wings websocket |
+| Game panel | Rust (session in memory) | `client.planetnation.org/api/client/*` + Wings websocket |
 | Minecraft versions & loaders | Rust | `meta.prismlauncher.org/v1/*` |
 | Launch / import / accounts | Rust → Prism CLI | `prismlauncher -d … -l <id> [-s host:port]`, `-I <archive>` |
 
