@@ -147,8 +147,22 @@ pub async fn panel_connect(app: AppHandle, state: State<'_, AppState>) -> Result
             }
             let u = payload.url();
             let on_panel = u.host_str() == Some(panel_host.as_str());
+            if on_panel && u.path().starts_with("/auth/planetnation/callback") {
+                // The callback normally redirects on; if it renders a page, it's an error — show it.
+                let _ = wv.show();
+                let _ = wv.set_focus();
+                return;
+            }
             if on_panel && u.path().starts_with("/auth/planetnation") {
-                return; // still bouncing through SSO
+                // A working SSO route answers with an HTTP redirect, so it never finishes loading
+                // here. Finishing here means the panel served its normal page: SSO isn't installed.
+                if let Some(t) = tx_load.lock().unwrap().take() {
+                    let _ = t.send(Err(format!(
+                        "The game panel doesn't have Planet Nation sign-in installed yet \
+                         ({PANEL_URL}/auth/planetnation isn't set up). See docs/PANEL-SSO.md."
+                    )));
+                }
+                return;
             }
             if on_panel && u.path().starts_with("/auth/login") {
                 // Panel showed its login page — usually an error flash (e.g. 2FA account). Show it.
@@ -177,6 +191,18 @@ pub async fn panel_connect(app: AppHandle, state: State<'_, AppState>) -> Result
             if let Some(t) = tx_close.lock().unwrap().take() {
                 let _ = t.send(Err("Panel sign-in was cancelled.".into()));
             }
+        }
+    });
+
+    // Watchdog: a silent SSO takes a few seconds. If nothing has happened after 20 s, show the
+    // window so the user can see what the panel or Planet Nation is asking for.
+    let watch = window.clone();
+    let tx_watch = tx.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        if tx_watch.lock().unwrap().is_some() {
+            let _ = watch.show();
+            let _ = watch.set_focus();
         }
     });
 

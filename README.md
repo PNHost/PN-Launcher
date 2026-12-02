@@ -60,6 +60,7 @@ Before the first real sign-in, register the launcher with Planet Nation. See [do
 - [Security model](docs/SECURITY.md): what is and isn't stored, and why.
 - [Architecture](docs/ARCHITECTURE.md): modules, IPC commands, data flow.
 - [Building & releasing](docs/BUILDING.md): bundling Prism, CI, installers.
+- [Panel SSO](docs/PANEL-SSO.md): installing and checking Planet Nation sign-in on the game panel.
 - [Planet Nation APIs used](docs/API.md)
 
 ## License
