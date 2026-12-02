@@ -1,0 +1,11 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/resources/prism/*
+!src-tauri/resources/prism/README.txt
+.env
+.env.*
+*.log
+.DS_Store
+.claude/settings.local.json

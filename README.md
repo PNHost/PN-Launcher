@@ -1,0 +1,69 @@
+<p align="center"><img src="assets/icon.png" width="120" alt="PN Launcher"></p>
+
+<h1 align="center">PN Launcher</h1>
+
+<p align="center">A modern, animated Minecraft: Java Edition launcher for <a href="https://planetnation.org">Planet Nation</a>, powered by <a href="https://prismlauncher.org">Prism Launcher</a>.</p>
+
+---
+
+## Features
+
+| | |
+|---|---|
+| **Log in with Planet Nation** | OAuth 2.0 / OpenID Connect with PKCE. No password, client secret or API key is ever stored in the launcher. |
+| **Every Java Edition version** | Releases, snapshots, Beta, Alpha and experiments, with Fabric, Quilt, Forge or NeoForge. |
+| **Planet Nation content** | Browse and install modpacks, mods, shaders and resource packs from the Planet Nation directories in one click. |
+| **Server List** | Search the Planet Nation server list, then **Join**. The launcher matches or creates an instance for the server's version, or installs a modpack, and connects you. You can also list your own server. |
+| **Game Hosting** | Start, stop and restart your Planet Nation game servers, see live CPU, RAM and disk, use the live console, browse and download files, and make backups. You connect through the panel's own Planet Nation SSO. |
+| **Modern UI** | Dark, glassy design with page transitions, animated backgrounds, skeleton loading and micro-interactions. |
+
+## How it fits together
+
+```
+┌──────────────── PN Launcher (Tauri) ────────────────┐
+│  Svelte 5 UI  ──IPC──▶  Rust core                    │
+│                         ├─ auth.rs    Planet Nation OIDC + PKCE, keychain
+│                         ├─ panel.rs   Panel SSO session, client API, live console
+│                         ├─ prism.rs   Instances, versions, launching
+│                         └─ content.rs Downloads, .mrpack installer
+└──────────────────────────────┬───────────────────────┘
+                               │  prismlauncher -d <data> -l <instance> [-s server]
+                               ▼
+                      Prism Launcher (engine)
+                      Microsoft accounts · Java · libraries · mod loaders · game process
+```
+
+Prism Launcher does the heavy lifting: Microsoft account sign-in, Java runtimes, libraries and assets, and mod loaders. PN Launcher keeps its own Prism data folder, creates instances in Prism's on-disk format, and starts the game through Prism's command line. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Getting started (development)
+
+Requirements: **Node 20+**, **Rust 1.80+**, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. You also need **Prism Launcher**, either installed (system package, Flatpak, or the Windows/macOS installer) or bundled into `src-tauri/resources/prism/`.
+
+```bash
+npm install
+npm run tauri dev        # run the desktop app
+npm run dev              # UI only, in a browser, with a mock backend
+npm run tauri build      # build installers
+```
+
+On Debian/Ubuntu/Zorin:
+
+```bash
+sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config
+```
+
+Before the first real sign-in, register the launcher with Planet Nation. See [docs/PLANET-NATION-SETUP.md](docs/PLANET-NATION-SETUP.md).
+
+## Documentation
+
+- [Planet Nation setup](docs/PLANET-NATION-SETUP.md): register the login app and configure the client ID.
+- [Security model](docs/SECURITY.md): what is and isn't stored, and why.
+- [Architecture](docs/ARCHITECTURE.md): modules, IPC commands, data flow.
+- [Building & releasing](docs/BUILDING.md): bundling Prism, CI, installers.
+- [Planet Nation APIs used](docs/API.md)
+
+## License
+
+GPL-3.0-or-later. Prism Launcher is © its contributors and is licensed under GPL-3.0. PN Launcher runs Prism as a separate, unmodified program.
+
+Not affiliated with Mojang Studios or Microsoft. Minecraft is a trademark of Mojang Studios.

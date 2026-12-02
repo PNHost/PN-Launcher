@@ -1,0 +1,91 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            prism: "PrismLauncher-Linux-x86_64.AppImage"
+          - os: windows-latest
+            prism: "PrismLauncher-Windows-MSVC-Portable-*.zip"
+          - os: macos-latest
+            prism: "PrismLauncher-macOS-*.zip"
+    runs-on: ${{ matrix.os }}
+    env:
+      # Public client ID (not a secret) — set as a repository *variable*.
+      PN_CLIENT_ID: ${{ vars.PN_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev libdbus-1-dev
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: "src-tauri -> target" }
+      - run: npm ci
+
+      - name: Bundle Prism Launcher
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p src-tauri/resources/prism
+          cd src-tauri/resources/prism
+          gh release download --repo PrismLauncher/PrismLauncher --pattern "${{ matrix.prism }}" --clobber
+          case "${{ runner.os }}" in
+            Linux)   mv PrismLauncher-Linux-x86_64.AppImage PrismLauncher.AppImage && chmod +x PrismLauncher.AppImage ;;
+            Windows) unzip -q -o PrismLauncher-Windows-MSVC-Portable-*.zip && rm PrismLauncher-Windows-MSVC-Portable-*.zip ;;
+            macOS)   unzip -q -o PrismLauncher-macOS-*.zip && rm PrismLauncher-macOS-*.zip ;;
+          esac
+          ls -la
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          releaseName: "PN Launcher ${{ github.ref_name }}"
+          releaseDraft: true
+          prerelease: false
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        with:
+          name: pn-launcher-${{ runner.os }}
+          path: |
+            src-tauri/target/release/bundle/**/*.AppImage
+            src-tauri/target/release/bundle/**/*.deb
+            src-tauri/target/release/bundle/**/*.rpm
+            src-tauri/target/release/bundle/**/*.msi
+            src-tauri/target/release/bundle/**/*.exe
+            src-tauri/target/release/bundle/**/*.dmg
+          if-no-files-found: ignore

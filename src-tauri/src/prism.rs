@@ -1,0 +1,558 @@
+//! Prism Launcher engine.
+//!
+//! PN Launcher uses Prism Launcher as its game engine: Prism handles Microsoft/Minecraft account
+//! sign-in, Java runtimes, libraries/assets, mod loaders and actually starting the game. We keep a
+//! dedicated Prism data folder (`-d <data>/prism`) and create/read Prism instances directly in its
+//! documented on-disk format (`instance.cfg` + `mmc-pack.json`), then call Prism's CLI to launch.
+//!
+//! Minecraft account tokens stay inside Prism's own files — the launcher only ever reads the
+//! profile *name* and UUID for display.
+
+use crate::config::{prism_root, PRISM_META};
+use crate::error::{AppError, Result};
+use crate::state::AppState;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+const FLATPAK_ID: &str = "org.prismlauncher.PrismLauncher";
+
+#[derive(Clone, Debug)]
+pub enum PrismBin {
+    Native(PathBuf, &'static str),
+    Flatpak,
+}
+
+fn which(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+pub fn locate(app: &AppHandle) -> Option<PrismBin> {
+    if let Ok(p) = std::env::var("PN_PRISM") {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            return Some(PrismBin::Native(p, "custom"));
+        }
+    }
+    // 1. Bundled copy shipped inside the PN Launcher installer.
+    if let Ok(res) = app.path().resource_dir() {
+        let dir = res.join("prism");
+        for c in [
+            "prismlauncher.exe",
+            "PrismLauncher.exe",
+            "PrismLauncher.AppImage",
+            "bin/prismlauncher",
+            "prismlauncher",
+            "Prism Launcher.app/Contents/MacOS/prismlauncher",
+        ] {
+            let p = dir.join(c);
+            if p.is_file() {
+                return Some(PrismBin::Native(p, "bundled"));
+            }
+        }
+    }
+    // 2. A system install.
+    for name in ["prismlauncher", "prismlauncher.exe"] {
+        if let Some(p) = which(name) {
+            return Some(PrismBin::Native(p, "system"));
+        }
+    }
+    let mut extra: Vec<PathBuf> = vec![PathBuf::from("/Applications/Prism Launcher.app/Contents/MacOS/prismlauncher")];
+    if let Some(local) = dirs::data_local_dir() {
+        extra.push(local.join("Programs/PrismLauncher/prismlauncher.exe"));
+    }
+    if let Some(p) = extra.into_iter().find(|p| p.is_file()) {
+        return Some(PrismBin::Native(p, "system"));
+    }
+    // 3. Flatpak (Linux).
+    #[cfg(target_os = "linux")]
+    {
+        let ok = std::process::Command::new("flatpak")
+            .args(["info", FLATPAK_ID])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok {
+            return Some(PrismBin::Flatpak);
+        }
+    }
+    None
+}
+
+/// Writes sensible defaults the first time so Prism doesn't show its setup wizard and runs
+/// quietly in the background (no console window unless the game crashes).
+fn ensure_prism_config(root: &Path) -> Result<()> {
+    std::fs::create_dir_all(root.join("instances"))?;
+    let cfg = root.join("prismlauncher.cfg");
+    if !cfg.exists() {
+        std::fs::write(
+            &cfg,
+            "[General]\nConfigVersion=1.2\nLanguage=en_US\nApplicationTheme=dark\nIconTheme=pe_colored\n\
+             ShowConsole=false\nAutoCloseConsole=true\nShowConsoleOnError=true\n\
+             AutomaticJavaDownload=true\nAutomaticJavaSwitch=true\nUserAskedAboutAutomaticJavaDownload=true\n\
+             MenuBarInsteadOfToolBar=false\nStatusBarVisible=true\n",
+        )?;
+    }
+    Ok(())
+}
+
+pub fn command(app: &AppHandle, args: &[String]) -> Result<tokio::process::Command> {
+    let bin = locate(app).ok_or(AppError::PrismMissing)?;
+    let root = prism_root();
+    ensure_prism_config(&root)?;
+    let mut cmd = match bin {
+        PrismBin::Native(p, _) => {
+            let mut c = tokio::process::Command::new(p);
+            c.arg("-d").arg(&root);
+            c
+        }
+        PrismBin::Flatpak => {
+            let mut c = tokio::process::Command::new("flatpak");
+            c.arg("run")
+                .arg(format!("--filesystem={}", root.display()))
+                .arg(FLATPAK_ID)
+                .arg("-d")
+                .arg(&root);
+            c
+        }
+    };
+    cmd.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    Ok(cmd)
+}
+
+// ---------------- instances ----------------
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Instance {
+    pub id: String,
+    pub name: String,
+    pub mc_version: Option<String>,
+    pub loader: Option<String>,
+    pub loader_version: Option<String>,
+    pub icon_key: Option<String>,
+    pub last_launch: Option<i64>,
+    pub total_played: Option<i64>,
+    pub path: String,
+}
+
+pub const LOADERS: [(&str, &str); 4] = [
+    ("fabric", "net.fabricmc.fabric-loader"),
+    ("quilt", "org.quiltmc.quilt-loader"),
+    ("forge", "net.minecraftforge"),
+    ("neoforge", "net.neoforged"),
+];
+
+pub fn loader_uid(loader: &str) -> Option<&'static str> {
+    LOADERS.iter().find(|(n, _)| *n == loader).map(|(_, u)| *u)
+}
+
+fn parse_cfg(text: &str) -> HashMap<String, String> {
+    text.lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string()))
+        .collect()
+}
+
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.starts_with('.')
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ' ' | '(' | ')'))
+}
+
+pub fn instance_dir(id: &str) -> Result<PathBuf> {
+    if !valid_id(id) {
+        return Err(AppError::msg("Invalid instance id."));
+    }
+    let dir = prism_root().join("instances").join(id);
+    if !dir.join("instance.cfg").is_file() {
+        return Err(AppError::msg("That instance no longer exists."));
+    }
+    Ok(dir)
+}
+
+/// The game folder inside an instance (`minecraft`, or `.minecraft` for older instances).
+pub fn game_dir(inst: &Path) -> PathBuf {
+    let dotted = inst.join(".minecraft");
+    if dotted.is_dir() && !inst.join("minecraft").is_dir() {
+        dotted
+    } else {
+        inst.join("minecraft")
+    }
+}
+
+fn read_instance(dir: &Path) -> Option<Instance> {
+    let cfg = parse_cfg(&std::fs::read_to_string(dir.join("instance.cfg")).ok()?);
+    let id = dir.file_name()?.to_string_lossy().to_string();
+    let mut inst = Instance {
+        name: cfg.get("name").cloned().unwrap_or_else(|| id.clone()),
+        id,
+        mc_version: None,
+        loader: None,
+        loader_version: None,
+        icon_key: cfg.get("iconKey").cloned(),
+        last_launch: cfg.get("lastLaunchTime").and_then(|v| v.parse().ok()),
+        total_played: cfg.get("totalTimePlayed").and_then(|v| v.parse().ok()),
+        path: dir.to_string_lossy().to_string(),
+    };
+    if let Ok(pack) = std::fs::read_to_string(dir.join("mmc-pack.json")) {
+        if let Ok(v) = serde_json::from_str::<Value>(&pack) {
+            for c in v["components"].as_array().into_iter().flatten() {
+                let uid = c["uid"].as_str().unwrap_or_default();
+                let ver = c["version"].as_str().map(str::to_string);
+                if uid == "net.minecraft" {
+                    inst.mc_version = ver;
+                } else if let Some((name, _)) = LOADERS.iter().find(|(_, u)| *u == uid) {
+                    inst.loader = Some(name.to_string());
+                    inst.loader_version = ver;
+                }
+            }
+        }
+    }
+    Some(inst)
+}
+
+#[tauri::command]
+pub async fn list_instances() -> Result<Vec<Instance>> {
+    let dir = prism_root().join("instances");
+    std::fs::create_dir_all(&dir)?;
+    let mut out: Vec<Instance> = std::fs::read_dir(&dir)?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().join("instance.cfg").is_file())
+        .filter_map(|e| read_instance(&e.path()))
+        .collect();
+    out.sort_by(|a, b| b.last_launch.unwrap_or(0).cmp(&a.last_launch.unwrap_or(0)).then(a.name.cmp(&b.name)));
+    Ok(out)
+}
+
+fn slugify(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string();
+    if s.is_empty() { "instance".into() } else { s.chars().take(48).collect() }
+}
+
+pub fn create_instance_sync(
+    name: &str,
+    mc_version: &str,
+    loader: Option<&str>,
+    loader_version: Option<&str>,
+    icon_key: Option<&str>,
+) -> Result<Instance> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 100 {
+        return Err(AppError::msg("Give the instance a name (up to 100 characters)."));
+    }
+    if mc_version.is_empty() || !mc_version.chars().all(|c| c.is_ascii_alphanumeric() || "._- ".contains(c)) {
+        return Err(AppError::msg("Pick a Minecraft version."));
+    }
+    let root = prism_root();
+    ensure_prism_config(&root)?;
+    let base = slugify(name);
+    let mut id = base.clone();
+    let mut n = 2;
+    while root.join("instances").join(&id).exists() {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    let dir = root.join("instances").join(&id);
+    std::fs::create_dir_all(dir.join("minecraft"))?;
+
+    let mut components = vec![json!({"uid": "net.minecraft", "version": mc_version, "important": true})];
+    if let (Some(l), Some(lv)) = (loader, loader_version) {
+        let uid = loader_uid(l).ok_or_else(|| AppError::msg("Unknown mod loader."))?;
+        if matches!(l, "fabric" | "quilt") {
+            components.push(json!({"uid": "net.fabricmc.intermediary", "version": mc_version, "dependencyOnly": true}));
+        }
+        components.push(json!({"uid": uid, "version": lv}));
+    }
+    std::fs::write(
+        dir.join("mmc-pack.json"),
+        serde_json::to_string_pretty(&json!({"components": components, "formatVersion": 1}))?,
+    )?;
+    let safe_name = name.replace(['\n', '\r'], " ");
+    std::fs::write(
+        dir.join("instance.cfg"),
+        format!(
+            "[General]\nConfigVersion=1.2\nInstanceType=OneSix\nname={safe_name}\niconKey={}\nManagedPack=false\n",
+            icon_key.unwrap_or("default")
+        ),
+    )?;
+    read_instance(&dir).ok_or_else(|| AppError::msg("Could not read the new instance."))
+}
+
+#[derive(Deserialize)]
+pub struct NewInstance {
+    name: String,
+    mc_version: String,
+    loader: Option<String>,
+    loader_version: Option<String>,
+}
+
+#[tauri::command]
+pub async fn create_instance(spec: NewInstance) -> Result<Instance> {
+    create_instance_sync(&spec.name, &spec.mc_version, spec.loader.as_deref(), spec.loader_version.as_deref(), None)
+}
+
+#[tauri::command]
+pub async fn rename_instance(id: String, name: String) -> Result<()> {
+    let dir = instance_dir(&id)?;
+    let name = name.trim().replace(['\n', '\r'], " ");
+    if name.is_empty() {
+        return Err(AppError::msg("Name can't be empty."));
+    }
+    let cfg_path = dir.join("instance.cfg");
+    let text = std::fs::read_to_string(&cfg_path)?;
+    let mut found = false;
+    let mut out: Vec<String> = text
+        .lines()
+        .map(|l| {
+            if l.trim_start().starts_with("name=") {
+                found = true;
+                format!("name={name}")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    if !found {
+        out.push(format!("name={name}"));
+    }
+    std::fs::write(cfg_path, out.join("\n") + "\n")?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_instance(id: String) -> Result<()> {
+    let dir = instance_dir(&id)?;
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_instance_folder(id: String) -> Result<()> {
+    let dir = instance_dir(&id)?;
+    let gd = game_dir(&dir);
+    std::fs::create_dir_all(&gd)?;
+    tauri_plugin_opener::open_path(gd, None::<&str>).map_err(|e| AppError::msg(e.to_string()))
+}
+
+/// Lists files in one content folder (mods, resourcepacks, shaderpacks) of an instance.
+#[tauri::command]
+pub async fn list_instance_content(id: String, kind: String) -> Result<Vec<Value>> {
+    let folder = content_folder(&kind)?;
+    let dir = game_dir(&instance_dir(&id)?).join(folder);
+    if !dir.is_dir() {
+        return Ok(vec![]);
+    }
+    let mut v: Vec<Value> = std::fs::read_dir(dir)?
+        .filter_map(|e| e.ok())
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+            json!({"file": name.trim_end_matches(".disabled"), "enabled": !name.ends_with(".disabled"), "size": size, "raw": name})
+        })
+        .collect();
+    v.sort_by(|a, b| a["file"].as_str().cmp(&b["file"].as_str()));
+    Ok(v)
+}
+
+#[tauri::command]
+pub async fn remove_instance_content(id: String, kind: String, file: String) -> Result<()> {
+    let folder = content_folder(&kind)?;
+    if file.contains(['/', '\\']) || file.starts_with('.') {
+        return Err(AppError::msg("Invalid file name."));
+    }
+    let p = game_dir(&instance_dir(&id)?).join(folder).join(&file);
+    if p.is_dir() {
+        std::fs::remove_dir_all(p)?;
+    } else {
+        std::fs::remove_file(p)?;
+    }
+    Ok(())
+}
+
+pub fn content_folder(kind: &str) -> Result<&'static str> {
+    Ok(match kind {
+        "mods" | "mod" => "mods",
+        "resourcepacks" | "resourcepack" => "resourcepacks",
+        "shaderpacks" | "shader" | "shaders" => "shaderpacks",
+        _ => return Err(AppError::msg("Unknown content type.")),
+    })
+}
+
+// ---------------- launching ----------------
+
+#[derive(Clone, Serialize)]
+struct GameEvent {
+    id: String,
+    state: String,
+    detail: Option<String>,
+}
+
+#[tauri::command]
+pub async fn launch_instance(
+    app: AppHandle,
+    id: String,
+    server: Option<String>,
+    profile: Option<String>,
+) -> Result<()> {
+    instance_dir(&id)?;
+    let mut args = vec!["-l".to_string(), id.clone()];
+    if let Some(s) = server.filter(|s| !s.trim().is_empty()) {
+        let s = s.trim().to_string();
+        if !s.chars().all(|c| c.is_ascii_alphanumeric() || ".-:_[]".contains(c)) {
+            return Err(AppError::msg("That server address doesn't look right."));
+        }
+        args.push("-s".into());
+        args.push(s);
+    }
+    if let Some(p) = profile.filter(|p| !p.is_empty()) {
+        args.push("-a".into());
+        args.push(p);
+    }
+    let mut child = command(&app, &args)?.spawn()?;
+    let _ = app.emit("game-state", GameEvent { id: id.clone(), state: "launching".into(), detail: None });
+    let app2 = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let status = child.wait().await;
+        let detail = status.ok().and_then(|s| s.code()).map(|c| c.to_string());
+        let _ = app2.emit("game-state", GameEvent { id, state: "handed-off".into(), detail });
+    });
+    Ok(())
+}
+
+/// Opens Prism's own window (Microsoft accounts, Java settings, advanced instance options).
+#[tauri::command]
+pub async fn open_prism(app: AppHandle, instance: Option<String>) -> Result<()> {
+    let args = match instance {
+        Some(i) if valid_id(&i) => vec!["--show".to_string(), i],
+        _ => vec![],
+    };
+    command(&app, &args)?.spawn()?;
+    Ok(())
+}
+
+/// Hands a modpack/instance archive to Prism's importer (CurseForge, Prism/MultiMC, ATLauncher...).
+pub fn import_with_prism(app: &AppHandle, path: &Path) -> Result<()> {
+    command(app, &["-I".to_string(), path.to_string_lossy().to_string()])?.spawn()?;
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct PrismInfo {
+    found: bool,
+    kind: Option<String>,
+    path: Option<String>,
+    data_dir: String,
+}
+
+#[tauri::command]
+pub async fn prism_info(app: AppHandle) -> Result<PrismInfo> {
+    let found = locate(&app);
+    Ok(PrismInfo {
+        found: found.is_some(),
+        kind: found.as_ref().map(|b| match b {
+            PrismBin::Native(_, k) => k.to_string(),
+            PrismBin::Flatpak => "flatpak".into(),
+        }),
+        path: found.and_then(|b| match b {
+            PrismBin::Native(p, _) => Some(p.to_string_lossy().to_string()),
+            PrismBin::Flatpak => Some(FLATPAK_ID.into()),
+        }),
+        data_dir: prism_root().to_string_lossy().to_string(),
+    })
+}
+
+/// Minecraft accounts configured in Prism — display data only (name, UUID, active). Tokens are
+/// never read out of Prism's file.
+#[tauri::command]
+pub async fn mc_accounts() -> Result<Vec<Value>> {
+    let p = prism_root().join("accounts.json");
+    let Ok(text) = std::fs::read_to_string(p) else { return Ok(vec![]) };
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    Ok(v["accounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            let name = a.pointer("/profile/name").and_then(Value::as_str)?;
+            Some(json!({
+                "name": name,
+                "uuid": a.pointer("/profile/id").and_then(Value::as_str),
+                "type": a.get("type").and_then(Value::as_str).unwrap_or("MSA"),
+                "active": a.get("active").and_then(Value::as_bool).unwrap_or(false),
+            }))
+        })
+        .collect())
+}
+
+// ---------------- version metadata (every Java Edition version) ----------------
+
+#[tauri::command]
+pub async fn mc_versions(state: State<'_, AppState>) -> Result<Vec<Value>> {
+    let v: Value = state
+        .http
+        .get(format!("{PRISM_META}/net.minecraft/index.json"))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(v["versions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|x| {
+            json!({
+                "version": x["version"],
+                "type": x["type"],
+                "released": x["releaseTime"],
+                "recommended": x["recommended"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn loader_versions(state: State<'_, AppState>, loader: String, mc_version: String) -> Result<Vec<Value>> {
+    let uid = loader_uid(&loader).ok_or_else(|| AppError::msg("Unknown mod loader."))?;
+    let get = |uid: &str| {
+        let http = state.http.clone();
+        let url = format!("{PRISM_META}/{uid}/index.json");
+        async move { http.get(url).send().await?.error_for_status()?.json::<Value>().await }
+    };
+    if matches!(loader.as_str(), "fabric" | "quilt") {
+        // Fabric/Quilt loaders are version-independent; they need intermediary mappings for this MC.
+        let inter = get("net.fabricmc.intermediary").await?;
+        let has = inter["versions"].as_array().into_iter().flatten().any(|v| v["version"] == mc_version.as_str());
+        if !has {
+            return Ok(vec![]);
+        }
+    }
+    let idx = get(uid).await?;
+    Ok(idx["versions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|v| {
+            let reqs = v["requires"].as_array();
+            match reqs {
+                Some(r) if !matches!(loader.as_str(), "fabric" | "quilt") => r
+                    .iter()
+                    .any(|q| q["uid"] == "net.minecraft" && q["equals"] == mc_version.as_str()),
+                _ => true,
+            }
+        })
+        .map(|v| json!({"version": v["version"], "recommended": v["recommended"].as_bool().unwrap_or(false), "released": v["releaseTime"]}))
+        .collect())
+}

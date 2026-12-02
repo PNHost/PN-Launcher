@@ -1,0 +1,62 @@
+# Architecture
+
+PN Launcher is a [Tauri 2](https://v2.tauri.app) app with a **Svelte 5** front end and a **Rust** core. **Prism Launcher** acts as the game engine.
+
+## Repository layout
+
+```
+src/                     Svelte UI
+  App.svelte             Shell: background, title bar, sidebar, page transitions
+  lib/bridge.ts          Typed IPC calls to Rust (+ browser mock fallback)
+  lib/pn.ts              Planet Nation public APIs (read-only, called directly)
+  lib/app.svelte.ts      Global state: user, instances, toasts, downloads
+  lib/format.ts          Escaping, Markdown, MOTD (&-codes) and ANSI console colours
+  pages/                 Home, Instances, Browse, Servers, Hosting, Settings
+  components/            Modal, CreateInstance, InstancePicker, Toasts, …
+src-tauri/
+  src/auth.rs            Planet Nation OIDC (PKCE), keychain, refresh/revoke
+  src/panel.rs           Panel SSO session, /api/client proxy, Wings console
+  src/prism.rs           Locate Prism, instance CRUD, versions, launch
+  src/content.rs         Content downloads, Modrinth .mrpack installer
+  src/config.rs          Endpoints and build-time overrides (no secrets)
+  capabilities/          IPC permissions (main window only)
+  resources/prism/       Bundled Prism (filled by CI)
+```
+
+## Who calls what
+
+| Feature | Called from | Endpoint |
+|---|---|---|
+| Server list, mods, shaders, resource packs, modpacks, changelog, skins | UI (`fetch`, CORS is open) | `planetnation.org/api/*` |
+| Sign-in | Rust | `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, `/oauth/logout` |
+| Game panel | Rust (session in memory) | `panel.planetnation.org/api/client/*` + Wings websocket |
+| Minecraft versions & loaders | Rust | `meta.prismlauncher.org/v1/*` |
+| Launch / import / accounts | Rust → Prism CLI | `prismlauncher -d … -l <id> [-s host:port]`, `-I <archive>` |
+
+## Prism integration
+
+- **Location order:** `PN_PRISM` env var, the bundled `resources/prism/`, `prismlauncher` on `PATH`, standard install folders, then Flatpak `org.prismlauncher.PrismLauncher` (run with `--filesystem=<data>`).
+- **Data folder:** `<OS data dir>/PNLauncher/prism`, passed with `-d`, so PN Launcher never touches a user's own Prism setup. On first run a `prismlauncher.cfg` is written so Prism skips its setup wizard and stays in the background.
+- **Instances** are written in Prism's format:
+  - `instance.cfg`: `InstanceType=OneSix`, `name=…`
+  - `mmc-pack.json`: components `net.minecraft`, plus `net.fabricmc.intermediary` and `net.fabricmc.fabric-loader`, or `org.quiltmc.quilt-loader`, or `net.minecraftforge`, or `net.neoforged`. Prism resolves the remaining dependencies (LWJGL, etc.) on first launch.
+- **Launching:** `-l <id>`, with `-s <address>` to join a server directly.
+- **Modpacks:** Modrinth `.mrpack` packs are installed natively (with SHA-1 checks and overrides). Other formats (CurseForge, Prism/MultiMC, ATLauncher) go to Prism's importer with `-I`.
+
+## IPC commands
+
+| Command | Purpose |
+|---|---|
+| `pn_restore`, `pn_login`, `pn_logout`, `pn_user` | Planet Nation account |
+| `panel_status`, `panel_connect`, `panel_disconnect`, `panel_request` | Game panel |
+| `console_open`, `console_send`, `console_close` | Live console; events arrive on `panel-console` |
+| `prism_info`, `mc_accounts`, `open_prism` | Engine & Minecraft accounts |
+| `mc_versions`, `loader_versions` | Every Java version and its loader versions |
+| `list_instances`, `create_instance`, `rename_instance`, `delete_instance`, `open_instance_folder` | Instances |
+| `list_instance_content`, `remove_instance_content` | Mods / packs / shaders in an instance |
+| `launch_instance` | Start the game, optionally joining a server; events arrive on `game-state` |
+| `install_content`, `install_modpack` | Planet Nation downloads; progress arrives on `download-progress` |
+
+## Browser preview
+
+`npm run dev` runs the UI in a normal browser. `lib/mock.ts` stands in for the Rust core, while the Planet Nation public APIs are still called for real. This is handy for UI work without building the native app.

@@ -1,0 +1,98 @@
+// Browser-preview mock of the Rust backend (used only when not running inside Tauri).
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+let signedIn = false;
+let panel = false;
+const instances = [
+  { id: "survival-1-21", name: "Survival 1.21.4", mc_version: "1.21.4", icon_key: "grass", last_launch: Date.now() - 3600e3, total_played: 182340, path: "/demo/survival" },
+  { id: "fabric-opti", name: "Fabric + Sodium", mc_version: "1.21.4", loader: "fabric", loader_version: "0.16.9", last_launch: Date.now() - 86400e3 * 2, total_played: 40210, path: "/demo/fabric" },
+  { id: "all-the-tech", name: "Tech Reborn Expanded", mc_version: "1.20.1", loader: "forge", loader_version: "47.3.0", last_launch: Date.now() - 86400e3 * 9, total_played: 9000, path: "/demo/tech" },
+  { id: "beta-173", name: "Beta 1.7.3 Nostalgia", mc_version: "b1.7.3", path: "/demo/beta" },
+];
+
+const versions = [
+  ...["26.3", "26.2", "26.1.2", "1.21.11", "1.21.4", "1.21.3", "1.21.1", "1.20.6", "1.20.4", "1.20.1", "1.19.4", "1.19.2", "1.18.2", "1.17.1", "1.16.5", "1.12.2", "1.8.9", "1.7.10"].map((v, i) => ({ version: v, type: "release", recommended: i === 0 })),
+  ...["26.4-snapshot-6", "25w14a"].map((v) => ({ version: v, type: "snapshot" })),
+  ...["b1.7.3", "b1.8.1"].map((v) => ({ version: v, type: "old_beta" })),
+  ...["a1.2.6", "a1.0.4"].map((v) => ({ version: v, type: "old_alpha" })),
+];
+
+const servers = [
+  { attributes: { identifier: "1a7ce997", name: "Planet SMP", description: "Main survival world", node: "Ord-1", status: null, limits: { memory: 8192, disk: 40960, cpu: 300 }, relationships: { allocations: { data: [{ attributes: { ip: "play.planetnation.org", ip_alias: null, port: 25565, is_default: true } }] } } } },
+  { attributes: { identifier: "5b2f10c3", name: "Creative Build Server", description: "Plots & WorldEdit", node: "Ord-1", status: null, limits: { memory: 4096, disk: 20480, cpu: 200 }, relationships: { allocations: { data: [{ attributes: { ip: "build.planetnation.org", ip_alias: null, port: 25566, is_default: true } }] } } } },
+];
+
+export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> {
+  await wait(250 + Math.random() * 300);
+  switch (cmd) {
+    case "pn_restore":
+      return signedIn ? { sub: "4", preferred_username: "Jedijon", name: "Jedijon", email: "player@example.com", email_verified: true } : null;
+    case "pn_login":
+      await wait(900);
+      signedIn = true;
+      return { sub: "4", preferred_username: "Jedijon", name: "Jedijon", email: "player@example.com", email_verified: true };
+    case "pn_logout":
+      signedIn = false;
+      panel = false;
+      return null;
+    case "prism_info":
+      return { found: true, kind: "flatpak", path: "org.prismlauncher.PrismLauncher", data_dir: "~/.local/share/PNLauncher/prism" };
+    case "mc_accounts":
+      return [{ name: "Jedijon", uuid: "853c80ef3c3749fdaa49938b674adae6", type: "MSA", active: true }];
+    case "mc_versions":
+      return versions;
+    case "loader_versions":
+      return ["0.16.9", "0.16.8", "0.16.7", "0.15.11"].map((v, i) => ({ version: v, recommended: i === 0 }));
+    case "list_instances":
+      return instances;
+    case "create_instance": {
+      const s = args.spec;
+      const inst = { id: s.name.toLowerCase().replace(/\W+/g, "-"), name: s.name, mc_version: s.mc_version, loader: s.loader ?? undefined, loader_version: s.loader_version ?? undefined, path: "/demo/new" };
+      instances.unshift(inst as any);
+      return inst;
+    }
+    case "delete_instance":
+      instances.splice(instances.findIndex((i) => i.id === args.id), 1);
+      return null;
+    case "list_instance_content":
+      return args.kind === "mods"
+        ? [{ file: "sodium-fabric-0.6.0.jar", enabled: true, size: 1203000, raw: "sodium-fabric-0.6.0.jar" }, { file: "iris-1.8.1.jar", enabled: true, size: 2803000, raw: "iris-1.8.1.jar" }]
+        : [];
+    case "install_content":
+      await wait(1200);
+      return "downloaded-file.jar";
+    case "install_modpack":
+      await wait(1500);
+      return { instance: { id: "modpack", name: args.name, mc_version: "1.20.1", loader: "forge", path: "/demo/mp" }, handed_to_prism: false };
+    case "panel_status":
+      return { connected: panel, url: "https://panel.planetnation.org", account: panel ? { username: "jedijon", email: "player@example.com", admin: true } : null };
+    case "panel_connect":
+      await wait(800);
+      panel = true;
+      return { username: "jedijon", email: "player@example.com", admin: true };
+    case "panel_disconnect":
+      panel = false;
+      return null;
+    case "panel_request": {
+      const p: string = args.path;
+      if (p === "/api/client" || p.startsWith("/api/client?")) return { data: servers };
+      if (p.endsWith("/resources"))
+        return { attributes: { current_state: p.includes("1a7c") ? "running" : "offline", resources: { memory_bytes: 3.1e9 * Math.random() + 1e9, cpu_absolute: Math.random() * 120, disk_bytes: 12.4e9, network_rx_bytes: 4e8, network_tx_bytes: 9e8, uptime: 7.2e7 } } };
+      if (p.includes("/files/list"))
+        return { data: ["world", "plugins", "logs", "server.properties", "paper.jar", "eula.txt"].map((n, i) => ({ attributes: { name: n, is_file: n.includes("."), size: 1024 * (i + 1) * 77, modified_at: new Date().toISOString() } })) };
+      if (p.includes("/backups")) return { data: [{ attributes: { uuid: "b1", name: "Nightly backup", bytes: 1.2e9, created_at: new Date().toISOString(), completed_at: new Date().toISOString(), is_successful: true } }] };
+      return { data: [] };
+    }
+    case "console_open":
+    case "console_send":
+    case "console_close":
+    case "launch_instance":
+    case "open_prism":
+    case "open_instance_folder":
+    case "rename_instance":
+    case "remove_instance_content":
+      return null;
+    default:
+      throw new Error(`mock: unknown command ${cmd}`);
+  }
+}

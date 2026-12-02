@@ -1,0 +1,47 @@
+# Security model
+
+**Goal:** the launcher stores no API keys or other secrets that someone could take and reuse. All access goes through the **Planet Nation Login** service.
+
+## What is stored, and where
+
+| Data | Where | Why |
+|---|---|---|
+| Planet Nation **refresh token** | OS keychain (Windows Credential Manager, macOS Keychain, Secret Service on Linux) | Keeps you signed in. It rotates on every use and you can revoke it at <https://planetnation.org/account/apps/>. |
+| Planet Nation **access token** | Memory only | Lasts 1 hour and is never written to disk. |
+| Game panel **session** | Memory only | Comes from the panel's own Planet Nation SSO. Ends when the launcher closes or you sign out. |
+| Planet Nation web session (cookies) | The sign-in webview's private data folder | Lets you sign in once and then reach the panel silently, like a browser. Cleared on **Sign out** via `/oauth/logout`. |
+| Minecraft / Microsoft account tokens | Prism Launcher's `accounts.json` | Prism handles these. PN Launcher only reads profile names and UUIDs, for display. |
+
+What is **never** stored or shipped:
+
+- No **client secret**. The launcher is a *public client* (type "Browser or mobile app") and uses PKCE (S256).
+- No **Pterodactyl API key** (`ptlc_…`). Panel access uses the session the panel creates after Planet Nation SSO.
+- No passwords. People type them only on planetnation.org.
+
+## Sign-in flow
+
+1. The launcher creates a random `state`, `nonce` and PKCE `code_verifier`.
+2. A separate window opens `https://planetnation.org/oauth/authorize?...&code_challenge=…&code_challenge_method=S256`.
+3. Planet Nation redirects to `org.planetnation.launcher:/callback?code=…&state=…&iss=…`. The window **intercepts this navigation**, so the URL is never loaded.
+4. The launcher checks `state` and `iss`, then exchanges the code at `/oauth/token` with the `code_verifier`. A stolen code is useless without the verifier.
+5. `/oauth/userinfo` identifies the user by `sub`, never by username or email.
+
+## Window isolation
+
+Tauri capabilities (`src-tauri/capabilities/default.json`) grant IPC **only to the `main` window**. The sign-in and panel SSO windows load remote pages and **cannot call any launcher command**. Links in descriptions open in the system browser. The main window's Content Security Policy only allows scripts from the app itself.
+
+## Panel access
+
+`panel_request` only proxies paths that start with `/api/client`, and rejects `..` and absolute URLs. The live console connects to Wings with the short-lived token from `/api/client/servers/{id}/websocket` and refreshes it when Wings sends `token expiring`.
+
+If the panel account uses two-factor authentication, the panel refuses Planet Nation SSO (by design, see the panel docs). The launcher then shows the panel's message instead of bypassing it.
+
+## Downloads
+
+- Only `https://` URLs are downloaded.
+- File names are sanitized. Modpack (`.mrpack`) paths are checked against directory traversal, and every file's **SHA-1** is verified against the pack index.
+- If a "download" turns out to be a web page, it opens in the browser instead of being saved.
+
+## Reporting
+
+Please report vulnerabilities privately to a Planet Nation admin.
