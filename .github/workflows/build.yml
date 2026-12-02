@@ -35,7 +35,7 @@ jobs:
             prism: "PrismLauncher-macOS-*.zip"
     runs-on: ${{ matrix.os }}
     env:
-      # Public client ID (not a secret) — set as a repository *variable*.
+      # Optional override of the built-in public client ID (not a secret) — a repository *variable*.
       PN_CLIENT_ID: ${{ vars.PN_CLIENT_ID }}
     steps:
       - uses: actions/checkout@v4

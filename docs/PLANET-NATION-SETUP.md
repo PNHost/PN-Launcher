@@ -13,17 +13,11 @@ In **Planet Nation → Admin dashboard → Login Apps → Add a login app**:
 | Type | **Browser or mobile app** (public client, no secret, PKCE required) |
 | Trusted | **Yes**. It's Planet Nation's own app, so it skips the "Allow" screen. |
 
-You get a **client ID** (`pn_…`). Client IDs are public by design and safe to commit. **No client secret** is issued for this app type, and the launcher must never have one.
+You get a **client ID** (`pn_…`). The official launcher's ID is `pn_a0be8699339b628757cb`. Client IDs are public by design and safe to commit. **No client secret** is issued for this app type, and the launcher must never have one.
 
 ## 2. Put the client ID in the build
 
-Either edit the default in `src-tauri/src/config.rs`:
-
-```rust
-None => "pn_REPLACE_WITH_LAUNCHER_CLIENT_ID",
-```
-
-or set it at build time (as CI does from a repository **variable**, not a secret):
+The official ID is already the default in `src-tauri/src/config.rs`. To build with a different one, for example a test registration, set it at build time:
 
 ```bash
 PN_CLIENT_ID=pn_xxxxxxxx npm run tauri build

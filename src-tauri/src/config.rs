@@ -6,18 +6,20 @@
 
 use std::path::PathBuf;
 
+/// Build-time override that ignores unset *and empty* values (CI passes "" when a variable is unset).
+const fn env_or(v: Option<&'static str>, default: &'static str) -> &'static str {
+    match v {
+        Some(s) if !s.is_empty() => s,
+        _ => default,
+    }
+}
+
 /// Planet Nation OIDC issuer.
-pub const PN_ISSUER: &str = match option_env!("PN_ISSUER") {
-    Some(v) => v,
-    None => "https://planetnation.org",
-};
+pub const PN_ISSUER: &str = env_or(option_env!("PN_ISSUER"), "https://planetnation.org");
 
 /// Public client ID from Admin dashboard → Login Apps (type: Browser or mobile app).
 /// Client IDs are public by design — this is not a secret.
-pub const PN_CLIENT_ID: &str = match option_env!("PN_CLIENT_ID") {
-    Some(v) => v,
-    None => "pn_REPLACE_WITH_LAUNCHER_CLIENT_ID",
-};
+pub const PN_CLIENT_ID: &str = env_or(option_env!("PN_CLIENT_ID"), "pn_a0be8699339b628757cb");
 
 /// Registered sign-in return address. A reverse-domain custom scheme is intercepted inside the
 /// login window and never actually loaded, so no local web server is needed.
@@ -27,10 +29,7 @@ pub const PN_REDIRECT_SCHEME: &str = "org.planetnation.launcher";
 pub const PN_SCOPES: &str = "openid profile email";
 
 /// Planet Nation game panel (Pterodactyl-based, already uses Planet Nation SSO).
-pub const PANEL_URL: &str = match option_env!("PN_PANEL_URL") {
-    Some(v) => v,
-    None => "https://panel.planetnation.org",
-};
+pub const PANEL_URL: &str = env_or(option_env!("PN_PANEL_URL"), "https://panel.planetnation.org");
 
 /// Prism Launcher metadata server — lists every Minecraft Java version and every loader version.
 pub const PRISM_META: &str = "https://meta.prismlauncher.org/v1";

@@ -30,7 +30,7 @@ CI (`.github/workflows/build.yml`) downloads the latest Prism release automatica
 
 ## CI / releases
 
-1. Add a repository **variable** (not a secret) `PN_CLIENT_ID` with the launcher's public client ID.
+1. *(Optional)* The official client ID is built in. To override it, add a repository **variable** (not a secret) named `PN_CLIENT_ID`.
 2. Push to `main`: builds run for Linux, Windows and macOS, and installers are uploaded as workflow artifacts.
 3. Push a tag such as `v0.1.0`: a **draft GitHub Release** is created with all installers. Review it, then publish.
 
