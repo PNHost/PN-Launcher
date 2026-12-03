@@ -196,7 +196,7 @@ export async function pinnedVersion(versionId: string, inst: Instance, kind: Con
   try {
     const v = mrVersion(await mr<any>(`/version/${versionId}`));
     const mcOk = !inst.mc_version || v.game_versions.includes(inst.mc_version);
-    const loaderOk = kind !== "mods" || !inst.loader || v.loaders.includes(inst.loader);
+    const loaderOk = kind !== "mods" || !inst.loader || v.loaders.includes(inst.loader) || (inst.loader === "quilt" && v.loaders.includes("fabric"));
     return mcOk && loaderOk ? v : null;
   } catch {
     return null;
@@ -232,7 +232,8 @@ const modrinth: Source = {
     const u = new URLSearchParams();
     if (inst?.mc_version) u.set("game_versions", JSON.stringify([inst.mc_version]));
     if (kind === "datapacks") u.set("loaders", JSON.stringify(["datapack"]));
-    else if (usesLoader(kind) && inst?.loader) u.set("loaders", JSON.stringify([inst.loader]));
+    // Quilt runs Fabric mods, and most of them are only tagged "fabric".
+    else if (usesLoader(kind) && inst?.loader) u.set("loaders", JSON.stringify(inst.loader === "quilt" && kind === "mods" ? ["quilt", "fabric"] : [inst.loader]));
     const vs = await mr<any[]>(`/project/${it.id}/version?${u}`);
     return vs.map(mrVersion);
   },

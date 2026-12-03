@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { api, type Instance, type LoaderVersion } from "../lib/bridge";
+  import { ensureFabricApi } from "../lib/fixmods";
   import { app } from "../lib/app.svelte";
   import Modal from "./Modal.svelte";
   import Icon from "./Icon.svelte";
@@ -76,11 +77,19 @@
       .finally(() => (loadingLoader = false));
   });
 
+  /** Fabric and Quilt mods almost always need Fabric API — add the right build by default. */
+  let addFabricApi = $state(true);
+
   async function create() {
     creating = true;
     try {
       const inst = await api.createInstance({ name, mc_version: version, loader: loader || null, loader_version: loader ? loaderVersion : null });
       app.toast(`Created ${inst.name}`, "success");
+      if (addFabricApi && (loader === "fabric" || loader === "quilt")) {
+        ensureFabricApi(inst, [])
+          .then((m) => m && app.toast(m, "success"))
+          .catch(() => app.toast(`Couldn't add Fabric API for ${version} yet — it's added when a mod needs it.`, "info"));
+      }
       await app.refreshInstances();
       oncreated?.(inst);
       onclose();
@@ -150,6 +159,10 @@
   </div>
 
   {#snippet footer()}
+    {#if loader === "fabric" || loader === "quilt"}
+      <label class="fapi"><input type="checkbox" bind:checked={addFabricApi} /> Add Fabric API for {version || "this version"}</label>
+      <span class="spacer"></span>
+    {/if}
     <button class="btn ghost" onclick={onclose}>Cancel</button>
     <button class="btn primary" disabled={!canCreate} onclick={create}>
       {#if creating}<div class="spin"></div>{:else}<Icon name="plus" size={16} />{/if} Create instance
@@ -158,6 +171,8 @@
 </Modal>
 
 <style>
+  .fapi { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text-2); cursor: pointer; margin-right: auto; }
+  .fapi input { accent-color: var(--accent); }
   .field-like { display: grid; gap: 10px; }
   .lbl { font-size: 12px; font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.06em; }
   .search { position: relative; flex: 1; min-width: 160px; }

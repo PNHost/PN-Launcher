@@ -3,7 +3,7 @@
   import { slide } from "svelte/transition";
   import { app } from "../lib/app.svelte";
   import { api, type CompatReport, type CompatIssue, type ContentFile, type Instance } from "../lib/bridge";
-  import { fixDependency, fixClash } from "../lib/fixmods";
+  import { fixDependency, fixClash, fixGameVersion } from "../lib/fixmods";
   import Icon from "./Icon.svelte";
 
   let { inst, files, onchanged, onsearch }: {
@@ -67,6 +67,21 @@
     }
   }
 
+  /** A mod built for another Minecraft version: get its build for this one. */
+  async function getGameVersion(issue: CompatIssue) {
+    busy = "g" + issue.file;
+    try {
+      app.toast(await fixGameVersion(inst, files ?? [], issue), "success");
+    } catch (e) {
+      const msg = String((e as any)?.message ?? e);
+      if (msg.startsWith("NOT_FOUND:")) onsearch(msg.slice(10));
+      else app.error(e);
+    } finally {
+      busy = null;
+      onchanged();
+    }
+  }
+
   /** Find versions of the two clashing mods that work together. */
   async function findCompatible(issue: CompatIssue) {
     busy = "c" + issue.file;
@@ -108,7 +123,12 @@
             <div class="fix">
               {#if (i.kind === "missing" || i.kind === "version") && i.needs}
                 <button class="btn primary sm" disabled={!!busy} onclick={() => getDependency(i)}>
-                  {#if busy === i.file + i.needs}<div class="spin small"></div> Finding the right version…{:else}<Icon name="download" size={13} /> Get {i.needs}{/if}
+                  {#if busy === i.file + i.needs}<div class="spin small"></div> Finding the right version…{:else}<Icon name="download" size={13} /> Get {i.needs === "fabric-api" ? "Fabric API" : i.needs}{/if}
+                </button>
+              {/if}
+              {#if i.kind === "minecraft"}
+                <button class="btn primary sm" disabled={!!busy} onclick={() => getGameVersion(i)}>
+                  {#if busy === "g" + i.file}<div class="spin small"></div> Finding it…{:else}<Icon name="download" size={13} /> Get version for {inst.mc_version}{/if}
                 </button>
               {/if}
               {#if i.kind === "duplicate" && i.other_file}

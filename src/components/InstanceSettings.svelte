@@ -4,6 +4,7 @@
   import { app } from "../lib/app.svelte";
   import { api, type Instance, type InstanceSettings, type LoaderVersion } from "../lib/bridge";
   import { LOADER_LABEL } from "../lib/format";
+  import { ensureFabricApi } from "../lib/fixmods";
   import Icon from "./Icon.svelte";
 
   let { inst, onchanged }: { inst: Instance; onchanged: () => void } = $props();
@@ -58,6 +59,14 @@
       await api.changeVersion(inst.id, mc, loader || null, loader ? loaderVersion : null);
       app.toast(`Now Minecraft ${mc}${loader ? ` with ${LOADER_LABEL[loader]}` : ""}. It downloads on next Play.`, "success");
       await app.refreshInstances();
+      // Fabric API is tied to one Minecraft version — swap it for the matching build.
+      const updated = app.instances.find((i) => i.id === inst.id);
+      if (updated) {
+        try {
+          const m = await ensureFabricApi(updated);
+          if (m) app.toast(m, "success");
+        } catch {}
+      }
       onchanged();
     } catch (e) {
       app.error(e);

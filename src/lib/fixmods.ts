@@ -57,7 +57,7 @@ const touches = (i: CompatIssue, file: string) => i.severity === "error" && (i.f
 /** "X needs Y" / "X needs Y 0.9.x but Z is installed": get a Y that X accepts. */
 export async function fixDependency(inst: Instance, files: ContentFile[], issue: CompatIssue): Promise<string> {
   const dep = issue.needs!;
-  const item = await modrinthProject(dep);
+  const item = dep === "fabric-api" ? ((await fabricApiProject(inst))?.item ?? null) : await modrinthProject(dep);
   if (!item) throw new Error(`NOT_FOUND:${dep}`);
   const mc = inst.mc_version;
 
@@ -117,4 +117,59 @@ export async function fixClash(inst: Instance, files: ContentFile[], issue: Comp
     }
   }
   throw new Error("No compatible combination found on Modrinth. Disable one of the two mods for now.");
+}
+
+// ---------------- Fabric API ----------------
+
+/** Which "Fabric API" an instance should use: Quilt's own (QSL) when it exists for that
+ *  Minecraft version, otherwise Fabric API (Quilt runs Fabric API fine). */
+export async function fabricApiProject(inst: Instance): Promise<{ item: Item; version: Version } | null> {
+  const slugs = inst.loader === "quilt" ? ["qsl", "fabric-api"] : ["fabric-api"];
+  for (const slug of slugs) {
+    const item = await modrinthProject(slug);
+    if (!item) continue;
+    // (Quilt instances also see Fabric builds — see SOURCES.modrinth.versions.)
+    const vs = await SOURCES.modrinth.versions("mods", item, inst);
+    const v = vs.find((x) => x.type === "release") ?? vs[0];
+    if (v) return { item, version: v };
+  }
+  return null;
+}
+
+/** Makes sure the instance has the Fabric API build for its Minecraft version (installs or
+ *  replaces it). Returns a message, or null when nothing needed doing. */
+export async function ensureFabricApi(inst: Instance, files?: ContentFile[]): Promise<string | null> {
+  if (inst.loader !== "fabric" && inst.loader !== "quilt") return null;
+  const list = files ?? (await api.instanceContent(inst.id, "mods"));
+  const pick = await fabricApiProject(inst);
+  if (!pick) return null;
+  const current =
+    fileOf(list, pick.item.id) ??
+    list.find((f) => /^(fabric-api|qfapi|quilted-fabric-api)[-_]/i.test(f.file)) ??
+    null;
+  if (current?.meta?.version_id === pick.version.id) return null;
+  if (current && !current.meta?.version_id) {
+    // An untracked Fabric API: replace it only if it's for another Minecraft version.
+    const mc = inst.mc_version ?? "";
+    if (current.file.includes(mc)) return null;
+  }
+  await install(inst, pick.item, pick.version, current?.raw ?? null);
+  return `${current ? "Updated" : "Added"} ${pick.item.title} ${modVersionOf(pick.version, inst.mc_version) || pick.version.number} for Minecraft ${inst.mc_version}.`;
+}
+
+/** A mod made for another Minecraft version: get its build for this instance. */
+export async function fixGameVersion(inst: Instance, files: ContentFile[], issue: CompatIssue): Promise<string> {
+  const f = files.find((x) => x.raw === issue.file || x.file === issue.file);
+  const item =
+    (f?.meta?.provider === "modrinth" && f.meta.project_id ? await modrinthProject(f.meta.project_id) : null) ??
+    (issue.mod_id ? await modrinthProject(issue.mod_id) : null);
+  if (!item) throw new Error(`NOT_FOUND:${issue.mod_id ?? issue.mod_name}`);
+  const vs = await SOURCES.modrinth.versions("mods", item, inst);
+  if (!vs.length) throw new Error(`${item.title} isn't available for Minecraft ${inst.mc_version} yet.`);
+  const ordered = [...vs.filter((v) => v.type === "release"), ...vs.filter((v) => v.type !== "release")];
+  const r = await trial(inst, item, ordered, f ?? null, (report, file) =>
+    report.issues.some((i) => i.severity === "error" && i.file === file && (i.kind === "minecraft" || i.kind === "loader")),
+  );
+  if (!r.ok) throw new Error(`Couldn't find a ${item.title} build that works on Minecraft ${inst.mc_version}.`);
+  return `Switched ${item.title} to ${modVersionOf(r.version!, inst.mc_version) || r.version!.number} for Minecraft ${inst.mc_version}.`;
 }

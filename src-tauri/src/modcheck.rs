@@ -22,9 +22,11 @@ use std::io::{Cursor, Read, Seek};
 /// Comparable version: numeric parts first, then a pre-release marker (sorts before the release).
 fn parse_ver(v: &str) -> Option<(Vec<u64>, Option<String>)> {
     let v = v.trim().trim_start_matches('v');
-    let (core, pre) = match v.split_once(['-', '+']) {
-        Some((c, rest)) if !rest.is_empty() => (c, if v.as_bytes()[c.len()] == b'-' { Some(rest.to_string()) } else { None }),
-        _ => (v, None),
+    // "1.21.2-" (Fabric) means "1.21.2 including its pre-releases": the lowest 1.21.2 version.
+    let (core, pre) = match v.find(['-', '+']) {
+        Some(i) if v.as_bytes()[i] == b'-' => (&v[..i], Some(v[i + 1..].split('+').next().unwrap_or("").to_string())),
+        Some(i) => (&v[..i], None),
+        None => (v, None),
     };
     let nums: Option<Vec<u64>> = core.split('.').map(|p| p.parse::<u64>().ok()).collect();
     nums.filter(|n| !n.is_empty()).map(|n| (n, pre))
@@ -362,6 +364,12 @@ pub struct Report {
     pub issues: Vec<Issue>,
 }
 
+/// Fabric API is split into ~40 parts ("fabric-resource-loader-v0", …) and mods usually depend on
+/// those parts rather than on "fabric-api" itself. They all come from one download: Fabric API.
+fn is_fabric_api_part(id: &str) -> bool {
+    id == "fabric" || id == "fabric-api" || (id.starts_with("fabric-") && !id.starts_with("fabric-language-") && id != "fabric-loader")
+}
+
 /// Ids that are always present: the game, Java and the loader itself.
 fn builtin(loader: &str, mc: &str, loader_ver: &str) -> HashMap<String, String> {
     let mut m = HashMap::new();
@@ -500,13 +508,29 @@ pub async fn check_mods(id: String) -> Result<Report> {
 
         for m in mods.iter().filter(|m| fabric_like || m.loader == top.loader) {
             for (dep, range) in &m.depends {
-                let key = format!("{file}|dep|{dep}");
+                let fapi = fabric_like && is_fabric_api_part(dep);
+                let key = if fapi { format!("{file}|fabric-api") } else { format!("{file}|dep|{dep}") };
                 if reported.contains(&key) {
                     continue;
                 }
                 match present.get(dep) {
                     None => {
                         reported.insert(key);
+                        if fapi {
+                            issues.push(Issue {
+                                severity: "error",
+                                kind: "missing",
+                                file: file.clone(),
+                                mod_name: top.name.clone(),
+                                message: format!("{} needs Fabric API, which isn't installed.", m.name),
+                                needs: Some("fabric-api".into()),
+                                other_file: None,
+                                mod_id: Some(m.id.clone()),
+                                other_mod_id: None,
+                                range: None,
+                            });
+                            continue;
+                        }
                         issues.push(Issue {
                             severity: "error",
                             kind: "missing",
@@ -529,8 +553,29 @@ pub async fn check_mods(id: String) -> Result<Report> {
                         if let Some(r) = range {
                             if !r.ok(have) {
                                 reported.insert(key);
+                                if fapi {
+                                    issues.push(Issue {
+                                        severity: "error",
+                                        kind: "version",
+                                        file: file.clone(),
+                                        mod_name: top.name.clone(),
+                                        message: if dep == "fabric-api" {
+                                            format!("{} needs Fabric API {}, but {} is installed.", m.name, r.text(), have)
+                                        } else {
+                                            format!("{} needs a newer Fabric API (its {} part must be {}, you have {}).", m.name, dep, r.text(), have)
+                                        },
+                                        needs: Some("fabric-api".into()),
+                                        other_file: None,
+                                        mod_id: Some(m.id.clone()),
+                                        other_mod_id: None,
+                                        // A part's version isn't Fabric API's own version — keep the
+                                        // range only when the mod asked for "fabric-api" itself.
+                                        range: (dep == "fabric-api").then(|| r.text()),
+                                    });
+                                    continue;
+                                }
                                 let (kind, msg) = if dep == "minecraft" {
-                                    ("minecraft", format!("{} is made for Minecraft {}, this instance is {}.", m.name, r.text(), have))
+                                    ("minecraft", format!("{} is made for Minecraft {}, this instance is {}.", m.name, pretty_range(&r.text()), have))
                                 } else {
                                     ("version", format!("{} needs {} {}, but {} is installed.", m.name, dep, r.text(), have))
                                 };
@@ -605,6 +650,35 @@ pub async fn check_mods(id: String) -> Result<Report> {
     Ok(Report { checked: jars.len(), mods, issues })
 }
 
+/// Range text in words: ">=1.21- <1.21.2-" → "1.21 to before 1.21.2", "[1.20,1.21)" → "1.20 to before 1.21".
+fn pretty_range(r: &str) -> String {
+    let r = r.trim();
+    if let Some(inner) = r.strip_prefix('[').or_else(|| r.strip_prefix('(')) {
+        let inner = inner.trim_end_matches([']', ')']);
+        return match inner.split_once(',') {
+            Some((a, b)) if !a.trim().is_empty() && !b.trim().is_empty() => {
+                format!("{} to {}{}", a.trim(), if r.ends_with(')') { "before " } else { "" }, b.trim())
+            }
+            Some((a, _)) if !a.trim().is_empty() => format!("{} or newer", a.trim()),
+            Some((_, b)) => format!("up to {}", b.trim()),
+            None => inner.trim().to_string(),
+        };
+    }
+    let words: Vec<String> = r
+        .split_whitespace()
+        .map(|t| {
+            let t = t.trim_end_matches('-');
+            if let Some(v) = t.strip_prefix(">=") { v.trim_end_matches('-').to_string() }
+            else if let Some(v) = t.strip_prefix("<=") { format!("up to {}", v.trim_end_matches('-')) }
+            else if let Some(v) = t.strip_prefix('<') { format!("before {}", v.trim_end_matches('-')) }
+            else if let Some(v) = t.strip_prefix('>') { format!("after {}", v.trim_end_matches('-')) }
+            else { t.trim_start_matches(['=', '~', '^']).to_string() }
+        })
+        .collect();
+    let out = words.join(" to ");
+    if words.len() == 1 && r.starts_with(">=") { format!("{out} or newer") } else { out }
+}
+
 fn cap(s: &str) -> String {
     match s {
         "neoforge" => "NeoForge".into(),
@@ -633,6 +707,14 @@ mod tests {
         assert!(fabric_range_ok(&serde_json::json!(["1.20.1", "1.21.4"]), "1.21.4"));
         assert!(semver_pred(">=0.16.0", "0.16.9"));
         assert!(!semver_pred(">=1.21.4", "1.21.4-rc1"));
+        // Fabric API 1.21.1 declares ">=1.21- <1.21.2-": not for 1.21.4.
+        assert!(fabric_range_ok(&Value::String(">=1.21- <1.21.2-".into()), "1.21.1"));
+        assert!(!fabric_range_ok(&Value::String(">=1.21- <1.21.2-".into()), "1.21.4"));
+        assert!(fabric_range_ok(&Value::String(">=1.21.2-".into()), "1.21.2-rc.1"));
+        assert!(semver_pred(">=0.16.0", "0.16.9+build.1"));
+        assert_eq!(pretty_range(">=1.21- <1.21.2-"), "1.21 to before 1.21.2");
+        assert_eq!(pretty_range("[1.20,1.21)"), "1.20 to before 1.21");
+        assert_eq!(pretty_range("26.3.x"), "26.3.x");
     }
 
     #[test]
