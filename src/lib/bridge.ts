@@ -192,6 +192,8 @@ export const api = {
   gameLog: (id: string, offset: number) => call<{ text: string; offset: number; reset: boolean }>("game_log", { id, offset }),
   listLogs: (id: string) => call<LogEntry[]>("list_logs", { id }),
   readLog: (id: string, kind: string, name: string) => call<string>("read_log", { id, kind, name }),
+  uploadLog: (id: string, kind: string, name: string, expires: string) =>
+    call<{ url: string; raw_url?: string; expires_at?: string; truncated: boolean }>("upload_log", { id, kind, name, expires }),
   openGameFolder: (id: string, sub = "") => call<void>("open_game_folder", { id, sub }),
   worlds: (id: string) => call<World[]>("list_worlds", { id }),
   screenshots: (id: string) => call<Screenshot[]>("list_screenshots", { id }),

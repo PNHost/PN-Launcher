@@ -17,7 +17,12 @@ What is **never** stored or shipped:
 - No **client secret**. The launcher is a *public client* (type "Browser or mobile app") and uses PKCE (S256).
 - No **Pterodactyl API key** (`ptlc_…`). Panel access uses the session the panel creates after Planet Nation SSO.
 - No **CurseForge API key**. CurseForge requests go through Planet Nation's relay on the panel (`/api/launcher/curseforge/*`, see `panel-addon/`). It keeps the key server-side and only answers requests carrying a valid Planet Nation access token. Modrinth needs no key.
+- No **Pastebin API key**. Sharing a log uses Planet Nation Pastebin's anonymous API (30 pastes an hour per user is plenty). A key can't be kept secret in a public app, and it isn't needed.
 - No passwords. People type them only on planetnation.org.
+
+## Sharing logs
+
+The Console's **Upload** button sends the shown log or crash report to `planetnation.org/api/pastes`, but only after the user confirms and picks an expiry. Before upload, the home-folder path (which contains the OS user name) is replaced with `~`, and token-like strings (JWTs, `--accessToken …`, `Session ID is token:…`) are removed. Anyone with the link can read the paste until it expires.
 
 ## Sign-in flow
 

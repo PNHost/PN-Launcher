@@ -106,6 +106,9 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
       setTimeout(() => emitMock("msa-progress", { stage: "xbox", message: "" }), 3000);
       setTimeout(() => emitMock("msa-progress", { stage: "minecraft", message: "" }), 4200);
       return { user_code: "C4CBNK6B", verification_uri: "https://www.microsoft.com/link", expires_in: 900 };
+    case "upload_log":
+      await wait(900);
+      return { url: "https://pnlinks.org/p/aB3dE5fG7h", raw_url: "https://pnlinks.org/p/aB3dE5fG7h/raw", truncated: false };
     case "msa_cancel":
     case "msa_remove":
     case "msa_set_default":

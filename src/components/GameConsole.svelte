@@ -6,6 +6,8 @@
   import { api, type Instance, type LogEntry } from "../lib/bridge";
   import { esc, bytes, ago } from "../lib/format";
   import Icon from "./Icon.svelte";
+  import Modal from "./Modal.svelte";
+  import { openUrl } from "../lib/bridge";
 
   let { inst, openCrash = null }: { inst: Instance; openCrash?: string | null } = $props();
 
@@ -75,6 +77,26 @@
     app.toast("Copied to clipboard", "success");
   }
   const running = $derived(app.games[inst.id] === "running");
+
+  // ---- share to Planet Nation Pastebin ----
+  let sharing = $state(false);
+  let expires = $state("1w");
+  let uploading = $state(false);
+  let shared = $state<{ url: string; truncated: boolean } | null>(null);
+  const target = $derived(view ? { kind: view.kind, name: view.name } : { kind: "log", name: "latest.log" });
+
+  async function upload() {
+    uploading = true;
+    try {
+      const r = await api.uploadLog(inst.id, target.kind, target.name, expires);
+      shared = r;
+      await navigator.clipboard.writeText(r.url).catch(() => {});
+    } catch (e) {
+      app.error(e);
+    } finally {
+      uploading = false;
+    }
+  }
 </script>
 
 <div class="wrap">
@@ -96,6 +118,7 @@
     </div>
     <span class="spacer"></span>
     <button class="btn sm" onclick={copyAll}><Icon name="copy" size={13} /> Copy</button>
+    <button class="btn primary sm" onclick={() => { shared = null; sharing = true; }}><Icon name="send" size={13} /> Upload</button>
     <button class="btn sm" onclick={() => api.openGameFolder(inst.id, view?.kind === "crash" ? "crash-reports" : "logs").catch((e) => app.error(e))}><Icon name="folder" size={13} /> Folder</button>
   </div>
 
@@ -129,7 +152,50 @@
   {/if}
 </div>
 
+{#if sharing}
+  <Modal title="Share {target.kind === 'crash' ? 'crash report' : 'log'}" width={460} onclose={() => (sharing = false)}>
+    {#if shared}
+      <div class="shared">
+        <div class="ok"><Icon name="check" size={26} /></div>
+        <p class="muted">Link copied — send it to whoever is helping you.</p>
+        <button class="link mono" onclick={() => navigator.clipboard.writeText(shared!.url)}>{shared.url}</button>
+        {#if shared.truncated}<p class="dim tiny">The log was over 2 MB, so only the most recent part was shared.</p>{/if}
+        <button class="btn sm" onclick={() => openUrl(shared!.url)}><Icon name="external" size={13} /> Open</button>
+      </div>
+    {:else}
+      <p class="muted">Uploads <b style="color:var(--text)">{target.name}</b> to Planet Nation Pastebin and gives you a link. Anyone with the link can read it until it expires.</p>
+      <ul class="notes">
+        <li><Icon name="shield" size={13} /> Your home folder path and anything that looks like a sign-in token are removed first.</li>
+        <li><Icon name="globe" size={13} /> Server addresses and your player name stay in, so helpers can see what happened.</li>
+      </ul>
+      <label class="field" style="margin-top:12px">Delete it after
+        <select class="input" bind:value={expires}>
+          <option value="1h">1 hour</option>
+          <option value="1d">1 day</option>
+          <option value="1w">1 week</option>
+          <option value="1mo">1 month</option>
+          <option value="1y">1 year</option>
+        </select>
+      </label>
+    {/if}
+    {#snippet footer()}
+      {#if shared}
+        <button class="btn primary" onclick={() => (sharing = false)}>Done</button>
+      {:else}
+        <button class="btn ghost" onclick={() => (sharing = false)}>Cancel</button>
+        <button class="btn primary" disabled={uploading} onclick={upload}>{#if uploading}<div class="spin"></div>{:else}<Icon name="send" size={14} />{/if} Upload & copy link</button>
+      {/if}
+    {/snippet}
+  </Modal>
+{/if}
+
 <style>
+  .shared { display: grid; justify-items: center; gap: 10px; text-align: center; }
+  .shared .ok { width: 54px; height: 54px; border-radius: 16px; display: grid; place-items: center; background: rgba(61, 220, 151, 0.18); color: var(--green); }
+  .link { border: 1px dashed rgba(91, 140, 255, 0.5); background: rgba(91, 140, 255, 0.08); color: #b9cbff; padding: 10px 14px; border-radius: 10px; font-size: 13px; cursor: copy; }
+  .notes { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 8px; }
+  .notes li { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
+  .notes li :global(svg) { margin-top: 2px; color: var(--green); flex: none; }
   .wrap { position: relative; display: flex; flex-direction: column; gap: 10px; }
   .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .search { position: relative; width: 180px; }

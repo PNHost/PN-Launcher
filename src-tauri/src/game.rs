@@ -88,11 +88,10 @@ pub async fn list_logs(id: String) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-#[tauri::command]
-pub async fn read_log(id: String, kind: String, name: String) -> Result<String> {
-    safe_name(&name)?;
+fn read_log_text(id: &str, kind: &str, name: &str) -> Result<String> {
+    safe_name(name)?;
     let sub = if kind == "crash" { "crash-reports" } else { "logs" };
-    let p = game_dir(&instance_dir(&id)?).join(sub).join(&name);
+    let p = game_dir(&instance_dir(id)?).join(sub).join(name);
     let f = std::fs::File::open(&p)?;
     let mut s = String::new();
     let limit = 8 * 1024 * 1024;
@@ -104,6 +103,121 @@ pub async fn read_log(id: String, kind: String, name: String) -> Result<String> 
         s = String::from_utf8_lossy(&b).into_owned();
     }
     Ok(s)
+}
+
+#[tauri::command]
+pub async fn read_log(id: String, kind: String, name: String) -> Result<String> {
+    read_log_text(&id, &kind, &name)
+}
+
+// ---------------- share to Planet Nation Pastebin ----------------
+
+/// Removes personal details before a log is shared publicly: the home folder path (contains the
+/// OS user name) and anything that looks like a sign-in token.
+pub fn redact(text: &str) -> String {
+    use std::sync::LazyLock;
+    static JWT: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}").unwrap());
+    static FLAGS: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?i)(--accessToken\s+|accessToken[=:]\s*|Session ID is token:)[^\s:,]+").unwrap());
+    let mut t = text.to_string();
+    if let Some(home) = dirs::home_dir() {
+        let h = home.to_string_lossy().to_string();
+        if h.len() > 3 {
+            t = t.replace(&h, "~");
+            t = t.replace(&h.replace('/', "\\"), "~"); // Windows paths
+        }
+    }
+    let t = JWT.replace_all(&t, "<token removed>");
+    FLAGS.replace_all(&t, "${1}<token removed>").into_owned()
+}
+
+#[derive(Serialize)]
+pub struct PasteLink {
+    url: String,
+    raw_url: Option<String>,
+    expires_at: Option<String>,
+    truncated: bool,
+}
+
+/// Uploads a log or crash report to Planet Nation Pastebin and returns the share link. No API key
+/// is used (anonymous pastes are allowed; keys only raise rate limits and can't be kept secret in
+/// a public app).
+#[tauri::command]
+pub async fn upload_log(
+    state: tauri::State<'_, crate::state::AppState>,
+    id: String,
+    kind: String,
+    name: String,
+    expires: String,
+) -> Result<PasteLink> {
+    if !["10m", "1h", "1d", "1w", "1mo", "1y"].contains(&expires.as_str()) {
+        return Err(AppError::msg("Invalid expiry."));
+    }
+    let inst = crate::prism::read_instance(&instance_dir(&id)?).ok_or_else(|| AppError::msg("Instance not found."))?;
+    let mut text = redact(&read_log_text(&id, &kind, &name)?);
+    if text.trim().is_empty() {
+        return Err(AppError::msg("That log is empty."));
+    }
+    // Pastes are limited to 2 MB of text: keep the end, where errors usually are.
+    const MAX: usize = 1_900_000;
+    let truncated = text.len() > MAX;
+    if truncated {
+        let mut cut = text.len() - MAX;
+        while !text.is_char_boundary(cut) {
+            cut += 1;
+        }
+        text = format!("[… earlier lines removed — the log was bigger than 2 MB …]\n{}", &text[cut..]);
+    }
+    let header = format!(
+        "PN Launcher {} · {} · Minecraft {}{}\n{}\n\n",
+        env!("CARGO_PKG_VERSION"),
+        inst.name,
+        inst.mc_version.as_deref().unwrap_or("?"),
+        inst.loader.as_deref().map(|l| format!(" · {l} {}", inst.loader_version.as_deref().unwrap_or(""))).unwrap_or_default(),
+        name
+    );
+    let body = header + &text;
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut gz, body.as_bytes())?;
+    let gz = gz.finish()?;
+    let title: String = format!("{} — {}", inst.name, if kind == "crash" { "crash report" } else { "game log" }).chars().take(200).collect();
+    let res = state
+        .http
+        .post("https://planetnation.org/api/pastes")
+        .query(&[("syntax", "log"), ("expires", expires.as_str()), ("title", title.as_str())])
+        .header(reqwest::header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .header(reqwest::header::CONTENT_ENCODING, "gzip")
+        .body(gz)
+        .send()
+        .await?;
+    let status = res.status();
+    let v: Value = res.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        let msg = match v["error"].as_str() {
+            Some("rate") => "You've shared a lot of logs this hour. Try again later.".to_string(),
+            Some("too_big") => "That log is too big to share.".to_string(),
+            _ => v["message"].as_str().map(str::to_string).unwrap_or_else(|| format!("Upload failed (HTTP {status}).")),
+        };
+        return Err(AppError::Msg(msg));
+    }
+    let url = v["url"].as_str().ok_or_else(|| AppError::msg("Pastebin didn't return a link."))?.to_string();
+    Ok(PasteLink { url, raw_url: v["raw_url"].as_str().map(str::to_string), expires_at: v["expires_at"].as_str().map(str::to_string), truncated })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn redacts_home_and_tokens() {
+        let home = dirs::home_dir().unwrap().to_string_lossy().to_string();
+        let log = format!(
+            "[main/INFO]: Minecraft folder is {home}/.local/share/x\n--accessToken abc.def123 --uuid 1\nSession ID is token:SECRET123:uuid\nAuth eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.SflKxwRJSMeKKF2QT4fw ok"
+        );
+        let r = super::redact(&log);
+        assert!(!r.contains(&home), "{r}");
+        assert!(r.contains("~/.local/share/x"));
+        assert!(!r.contains("abc.def123") && !r.contains("SECRET123") && !r.contains("SflKxwRJ"), "{r}");
+        assert!(r.contains("--uuid 1") && r.contains(" ok"));
+    }
 }
 
 /// Newest crash report written after `since_ms`, if any.

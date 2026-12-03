@@ -70,6 +70,7 @@ pub fn run() {
             game::game_log,
             game::list_logs,
             game::read_log,
+            game::upload_log,
             game::open_game_folder,
             game::list_worlds,
             game::list_screenshots,

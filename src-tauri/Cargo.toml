@@ -37,6 +37,7 @@ percent-encoding = "2"
 log = "0.4"
 toml = "0.8"
 flate2 = "1"
+regex = "1"
 sysinfo = { version = "0.33", default-features = false, features = ["system"] }
 
 [profile.release]

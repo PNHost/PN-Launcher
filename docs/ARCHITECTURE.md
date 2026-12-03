@@ -71,6 +71,7 @@ src-tauri/
 | `mc_accounts`, `mc_profile`, `mc_skin_upload`, `mc_skin_url`, `mc_skin_reset`, `mc_cape` | Minecraft accounts, skins and capes |
 | `cf_request` | CurseForge via the Planet Nation relay |
 | `msa_start`, `msa_cancel`, `msa_remove`, `msa_set_default`, `msa_refresh` | Microsoft accounts (device-code sign-in); progress arrives on `msa-progress` |
+| `upload_log` | Share a log or crash report to Planet Nation Pastebin (redacted, gzipped, no API key) |
 | `game_log`, `list_logs`, `read_log` | Built-in game console (live `logs/latest.log`), old logs and crash reports |
 | `list_worlds`, `list_screenshots`, `delete_screenshot`, `open_game_folder` | Worlds, screenshots, folders |
 | `set_instance_icon`, `clear_instance_icon` | Any image as the instance picture (stored as a Prism icon) |
