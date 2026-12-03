@@ -19,6 +19,8 @@ export interface Item extends ContentItem {
 
 export interface Version {
   id: string;
+  /** Schematic file format, when the version is a schematic. */
+  format?: string;
   name: string;
   number?: string;
   game_versions: string[];
@@ -66,6 +68,8 @@ export interface SearchParams {
 export interface Source {
   id: SourceId;
   label: string;
+  /** Content kinds this source offers. */
+  kinds: ContentKind[];
   loaders: Record<ContentKind, string[]>;
   sorts: { id: string; label: string }[];
   search(kind: ContentKind, p: SearchParams): Promise<Page<Item>>;
@@ -93,16 +97,20 @@ export function bestVersion(vs: Version[]) {
 }
 
 const usesLoader = (kind: ContentKind) => kind === "mods" || kind === "modpacks";
+const NO_LOADERS: Record<"maps" | "schematics" | "datapacks", string[]> = { maps: [], schematics: [], datapacks: [] };
+const ALL_KINDS: ContentKind[] = ["modpacks", "mods", "shaders", "resourcepacks", "maps", "schematics", "datapacks"];
 
 // ---------------- Planet Nation ----------------
 const planetnation: Source = {
   id: "planetnation",
   label: "Planet Nation",
+  kinds: ALL_KINDS,
   loaders: {
     modpacks: ["forge", "fabric", "quilt", "neoforge"],
     mods: ["forge", "fabric", "quilt", "neoforge", "babric", "javaagent"],
     shaders: ["iris", "optifine", "oculus", "canvas", "vanilla"],
     resourcepacks: [],
+    ...NO_LOADERS,
   },
   sorts: [],
   async search(kind, p) {
@@ -114,7 +122,9 @@ const planetnation: Source = {
   },
   async versions(_kind, it) {
     // Planet Nation listings have a single current file.
-    return [{ id: it.id, name: it.title, game_versions: it.game_versions ?? [], loaders: it.loaders ?? [], type: "release", url: it.download_url ?? null, deps: [] }];
+    // Schematics: the direct link keeps the real file extension (.schem / .litematic / …).
+    const url = it.direct_url ?? it.download_url ?? null;
+    return [{ id: it.id, name: it.title, game_versions: it.game_versions ?? [], loaders: it.loaders ?? [], type: "release", url, deps: [], format: it.format }];
   },
   async project() {
     throw new Error("Not supported");
@@ -127,7 +137,7 @@ const planetnation: Source = {
 
 // ---------------- Modrinth ----------------
 const MR = "https://api.modrinth.com/v2";
-const MR_TYPE: Record<ContentKind, string> = { modpacks: "modpack", mods: "mod", shaders: "shader", resourcepacks: "resourcepack" };
+const MR_TYPE: Record<ContentKind, string> = { modpacks: "modpack", mods: "mod", shaders: "shader", resourcepacks: "resourcepack", datapacks: "datapack", maps: "", schematics: "" };
 const MR_LOADER_CATS = new Set(["fabric", "quilt", "forge", "neoforge", "iris", "optifine", "canvas", "vanilla", "minecraft", "liteloader", "rift", "babric", "modloader", "bukkit", "paper", "datapack"]);
 
 export async function mr<T>(path: string, init?: RequestInit): Promise<T> {
@@ -157,7 +167,8 @@ function mrItem(h: any): Item {
 const modrinth: Source = {
   id: "modrinth",
   label: "Modrinth",
-  loaders: { modpacks: LOADERS_MC, mods: LOADERS_MC, shaders: ["iris", "optifine", "canvas", "vanilla"], resourcepacks: [] },
+  kinds: ["modpacks", "mods", "shaders", "resourcepacks", "datapacks"],
+  loaders: { modpacks: LOADERS_MC, mods: LOADERS_MC, shaders: ["iris", "optifine", "canvas", "vanilla"], resourcepacks: [], ...NO_LOADERS },
   sorts: [
     { id: "relevance", label: "Relevance" },
     { id: "downloads", label: "Downloads" },
@@ -181,7 +192,8 @@ const modrinth: Source = {
   async versions(kind, it, inst) {
     const u = new URLSearchParams();
     if (inst?.mc_version) u.set("game_versions", JSON.stringify([inst.mc_version]));
-    if (usesLoader(kind) && inst?.loader) u.set("loaders", JSON.stringify([inst.loader]));
+    if (kind === "datapacks") u.set("loaders", JSON.stringify(["datapack"]));
+    else if (usesLoader(kind) && inst?.loader) u.set("loaders", JSON.stringify([inst.loader]));
     const vs = await mr<any[]>(`/project/${it.id}/version?${u}`);
     return vs.map((v) => {
       const f = v.files.find((x: any) => x.primary) ?? v.files[0];
@@ -217,7 +229,8 @@ function cfItem(h: any): Item {
 const curseforge: Source = {
   id: "curseforge",
   label: "CurseForge",
-  loaders: { modpacks: LOADERS_MC, mods: LOADERS_MC, shaders: [], resourcepacks: [] },
+  kinds: ["modpacks", "mods", "shaders", "resourcepacks", "maps", "datapacks"],
+  loaders: { modpacks: LOADERS_MC, mods: LOADERS_MC, shaders: [], resourcepacks: [], ...NO_LOADERS },
   sorts: [
     { id: "relevance", label: "Featured" },
     { id: "downloads", label: "Downloads" },
@@ -318,4 +331,33 @@ export async function plan(
     }
   }
   return out;
+}
+
+// ---------------- maps, schematics, datapacks ----------------
+
+/** Content that isn't a mod-folder file: maps go to saves/, schematics to the WorldEdit/Litematica
+ *  folders, datapacks into one world. */
+export const WORLD_KINDS: ContentKind[] = ["maps", "schematics", "datapacks"];
+
+/** Best version for an instance, falling back to any version for maps and schematics (those usually
+ *  load fine on newer Minecraft). */
+export async function versionFor(kind: ContentKind, it: Item, inst: Instance | null): Promise<Version | null> {
+  const src = SOURCES[it.source];
+  const v = bestVersion(await src.versions(kind, it, inst));
+  if (v || !inst || kind === "datapacks" || kind === "mods") return v;
+  return bestVersion(await src.versions(kind, it, null));
+}
+
+export async function installWorldContent(kind: ContentKind, it: Item, v: Version, inst: Instance, world?: string | null): Promise<string> {
+  const url = await SOURCES[it.source].url(it, v);
+  if (kind === "maps") return api.installMap(inst.id, url, it.title, it.resource_pack_url ?? null);
+  if (kind === "schematics") {
+    const ext = (v.format ?? it.format ?? url.split("?")[0].split(".").pop() ?? "schem").toLowerCase();
+    return api.installSchematic(inst.id, url, it.title, ["schem", "litematic", "schematic", "nbt"].includes(ext) ? ext : "schem");
+  }
+  if (kind === "datapacks") {
+    if (!world) throw new Error("Pick a world for the datapack.");
+    return api.installDatapack(inst.id, world, url, it.title);
+  }
+  throw new Error("Not a world content type.");
 }

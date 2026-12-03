@@ -192,6 +192,14 @@ export const api = {
   gameLog: (id: string, offset: number) => call<{ text: string; offset: number; reset: boolean }>("game_log", { id, offset }),
   listLogs: (id: string) => call<LogEntry[]>("list_logs", { id }),
   readLog: (id: string, kind: string, name: string) => call<string>("read_log", { id, kind, name }),
+  installMap: (instance: string, url: string, name: string, resourcePackUrl?: string | null) =>
+    call<string>("install_map", { instance, url, name, resourcePackUrl: resourcePackUrl ?? null }),
+  installSchematic: (instance: string, url: string, name: string, format: string) => call<string>("install_schematic", { instance, url, name, format }),
+  listSchematics: (id: string) => call<{ file: string; folder: string; format: string; size: number; mod: string }[]>("list_schematics", { id }),
+  removeSchematic: (id: string, folder: string, file: string) => call<void>("remove_schematic", { id, folder, file }),
+  installDatapack: (instance: string, world: string, url: string, name: string) => call<string>("install_datapack", { instance, world, url, name }),
+  listDatapacks: (id: string, world: string) => call<{ file: string; size: number; folder: boolean }[]>("list_datapacks", { id, world }),
+  removeDatapack: (id: string, world: string, file: string) => call<void>("remove_datapack", { id, world, file }),
   uploadLog: (id: string, kind: string, name: string, expires: string) =>
     call<{ url: string; raw_url?: string; expires_at?: string; truncated: boolean }>("upload_log", { id, kind, name, expires }),
   openGameFolder: (id: string, sub = "") => call<void>("open_game_folder", { id, sub }),

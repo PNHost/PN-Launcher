@@ -4,7 +4,7 @@ Adds a read-only **CurseForge relay** to the Planet Nation game panel at `/api/l
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/launcher/curseforge/search?kind=&q=&version=&loader=&sort=&offset=&limit=` | Search mods, modpacks, resource packs or shaders |
+| `GET /api/launcher/curseforge/search?kind=&q=&version=&loader=&sort=&offset=&limit=` | Search mods, modpacks, resource packs, shaders, maps (worlds) or datapacks |
 | `GET /api/launcher/curseforge/mod/{id}` | Project details + sanitised description |
 | `GET /api/launcher/curseforge/mod/{id}/files?version=&loader=` | Files, with required dependencies |
 | `GET /api/launcher/curseforge/mod/{id}/files/{file}/download` | Download URL, or `page_url` if the author blocks third-party downloads |

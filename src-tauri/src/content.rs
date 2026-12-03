@@ -23,7 +23,7 @@ struct Progress {
     stage: String,
 }
 
-fn emit(app: &AppHandle, job: &str, label: &str, done: u64, total: Option<u64>, stage: &str) {
+pub(crate) fn emit(app: &AppHandle, job: &str, label: &str, done: u64, total: Option<u64>, stage: &str) {
     let _ = app.emit(
         "download-progress",
         Progress { job: job.into(), label: label.into(), done, total, stage: stage.into() },
@@ -38,7 +38,7 @@ fn check_url(u: &str) -> Result<url::Url> {
     Ok(url)
 }
 
-fn sanitize_filename(name: &str) -> String {
+pub(crate) fn sanitize_filename(name: &str) -> String {
     let n: String = name
         .chars()
         .map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c })
@@ -58,7 +58,7 @@ fn filename_from_disposition(h: &str) -> Option<String> {
 }
 
 /// Downloads `url` into `dir`, returning the saved path. Web pages are refused (ExternalPage).
-async fn download(
+pub(crate) async fn download(
     app: &AppHandle,
     http: &reqwest::Client,
     url: &str,

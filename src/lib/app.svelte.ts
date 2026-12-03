@@ -48,7 +48,7 @@ class AppState {
   showMsa = $state(false);
   /** Jump straight to an instance page (e.g. to show a crash report). */
   openInstance = $state<{ id: string; tab: "content" | "console" | "worlds" | "screenshots" | "settings"; crash?: string | null } | null>(null);
-  browseKind = $state<"modpacks" | "mods" | "shaders" | "resourcepacks">("modpacks");
+  browseKind = $state<import("./pn").ContentKind>("modpacks");
 
   private nextId = 1;
   private launchTimers: Record<string, ReturnType<typeof setTimeout>> = {};

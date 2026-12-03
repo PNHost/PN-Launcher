@@ -1,13 +1,16 @@
 // Planet Nation public APIs (read-only, no key, CORS open).
 export const PN = "https://planetnation.org";
 
-export type ContentKind = "modpacks" | "mods" | "shaders" | "resourcepacks";
+export type ContentKind = "modpacks" | "mods" | "shaders" | "resourcepacks" | "maps" | "schematics" | "datapacks";
 
 const LIST_KEY: Record<ContentKind | "serverlist", string> = {
   modpacks: "modpacks",
   mods: "mods",
   shaders: "shaders",
   resourcepacks: "resource_packs",
+  maps: "maps",
+  schematics: "schematics",
+  datapacks: "datapacks",
   serverlist: "servers",
 };
 const ONE_KEY: Record<ContentKind | "serverlist", string> = {
@@ -15,6 +18,9 @@ const ONE_KEY: Record<ContentKind | "serverlist", string> = {
   mods: "mod",
   shaders: "shader",
   resourcepacks: "resource_pack",
+  maps: "map",
+  schematics: "schematic",
+  datapacks: "datapack",
   serverlist: "server",
 };
 
@@ -36,6 +42,14 @@ export interface ContentItem {
   download_count?: number;
   view_count?: number;
   size_bytes?: number;
+  /** Schematics: file format, dimensions, block count and the direct file link. */
+  format?: "schem" | "litematic" | "schematic" | "nbt";
+  size?: { x: number; y: number; z: number };
+  block_count?: number;
+  direct_url?: string;
+  /** Maps: optional resource pack that goes with the map. */
+  resource_pack_url?: string | null;
+  editions?: string[];
   created_at?: string;
 }
 
@@ -136,6 +150,9 @@ export const LOADERS: Record<ContentKind, string[]> = {
   mods: ["forge", "fabric", "quilt", "neoforge", "babric", "javaagent"],
   shaders: ["iris", "optifine", "oculus", "canvas", "vanilla"],
   resourcepacks: [],
+  maps: [],
+  schematics: [],
+  datapacks: [],
 };
 
 export const RP_CATEGORIES = ["vanilla-plus", "faithful", "realistic", "cartoon", "medieval", "modern", "fantasy", "simplistic", "pvp", "utility", "gui", "font", "audio", "animated", "models", "themed"];

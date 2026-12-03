@@ -106,6 +106,21 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
       setTimeout(() => emitMock("msa-progress", { stage: "xbox", message: "" }), 3000);
       setTimeout(() => emitMock("msa-progress", { stage: "minecraft", message: "" }), 4200);
       return { user_code: "C4CBNK6B", verification_uri: "https://www.microsoft.com/link", expires_in: 900 };
+    case "list_schematics":
+      return [{ file: "Azure Plaza Tree.schem", folder: "config/worldedit/schematics", format: "schem", size: 8100, mod: "WorldEdit" }];
+    case "list_datapacks":
+      return [{ file: "Terralith.zip", size: 2_400_000, folder: false }];
+    case "install_map":
+      await wait(1200);
+      return args.name;
+    case "install_schematic":
+      await wait(600);
+      return `${args.name}.${args.format}`;
+    case "install_datapack":
+    case "remove_datapack":
+    case "remove_schematic":
+      await wait(500);
+      return `${args.name ?? ""}.zip`;
     case "upload_log":
       await wait(900);
       return { url: "https://pnlinks.org/p/aB3dE5fG7h", raw_url: "https://pnlinks.org/p/aB3dE5fG7h/raw", truncated: false };

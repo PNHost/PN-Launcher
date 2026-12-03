@@ -6,31 +6,37 @@
   import { app } from "../lib/app.svelte";
   import { api, openUrl, type ContentFile, type Instance } from "../lib/bridge";
   import type { ContentKind } from "../lib/pn";
-  import { SOURCES, bestVersion, plan, type Item, type PlanEntry, type SourceId, type Version } from "../lib/sources";
+  import { untrack } from "svelte";
+  import { SOURCES, bestVersion, plan, installWorldContent, WORLD_KINDS, type Item, type PlanEntry, type SourceId, type Version } from "../lib/sources";
   import { compact, bytes, ago, markdown, sanitize, LOADER_LABEL } from "../lib/format";
   import Icon from "./Icon.svelte";
 
-  let { inst, kind, installed, onclose, ondone }: {
+  let { inst, kind, installed, onclose, ondone, world = null }: {
     inst: Instance;
     kind: ContentKind;
     installed: ContentFile[];
     onclose: () => void;
     ondone: () => void;
+    /** For datapacks: the world they go into. */
+    world?: string | null;
   } = $props();
 
-  const KIND_LABEL: Record<ContentKind, string> = { mods: "mods", resourcepacks: "resource packs", shaders: "shaders", modpacks: "modpacks" };
-  const FOLDER: Record<ContentKind, string> = { mods: "mods", resourcepacks: "resourcepacks", shaders: "shaderpacks", modpacks: "" };
-  const TABS: { id: SourceId; label: string; color: string }[] = [
+  const KIND_LABEL: Record<ContentKind, string> = { mods: "mods", resourcepacks: "resource packs", shaders: "shaders", modpacks: "modpacks", maps: "maps", schematics: "schematics", datapacks: "datapacks" };
+  const FOLDER: Record<ContentKind, string> = { mods: "mods", resourcepacks: "resourcepacks", shaders: "shaderpacks", modpacks: "", maps: "", schematics: "", datapacks: "" };
+  const ALL_TABS: { id: SourceId; label: string; color: string }[] = [
     { id: "modrinth", label: "Modrinth", color: "#1bd96a" },
     { id: "curseforge", label: "CurseForge", color: "#f16436" },
     { id: "planetnation", label: "Planet Nation", color: "#5b8cff" },
   ];
+  const TABS = untrack(() => ALL_TABS.filter((t) => SOURCES[t.id].kinds.includes(kind)));
+  const worldKind = untrack(() => WORLD_KINDS.includes(kind));
 
-  let sourceId = $state<SourceId>("modrinth");
+  let sourceId = $state<SourceId>(untrack(() => TABS[0]?.id ?? "planetnation"));
   const source = $derived(SOURCES[sourceId]);
   let q = $state("");
   let sort = $state("");
-  let anyVersion = $state(false);
+  // Maps and schematics usually work on newer Minecraft, so show every version by default.
+  let anyVersion = $state(untrack(() => kind === "maps" || kind === "schematics"));
   let items = $state<Item[]>([]);
   let total = $state(0);
   let loading = $state(false);
@@ -83,7 +89,8 @@
     if (picks[k]) { delete picks[k]; return; }
     picks[k] = { item: it, versions: null, chosen: null };
     try {
-      const vs = await SOURCES[it.source].versions(kind, it, inst);
+      let vs = await SOURCES[it.source].versions(kind, it, inst);
+      if (!vs.length && (kind === "maps" || kind === "schematics")) vs = await SOURCES[it.source].versions(kind, it, null);
       if (!picks[k]) return;
       picks[k].versions = vs;
       picks[k].chosen = bestVersion(vs)?.id ?? null;
@@ -129,7 +136,8 @@
       const k = key(e.item);
       progress[k] = "busy";
       try {
-        await api.installContent(inst.id, FOLDER[kind], e.url, e.item.title, e.meta);
+        if (worldKind) await installWorldContent(kind, e.item, e.version, inst, world);
+        else await api.installContent(inst.id, FOLDER[kind], e.url, e.item.title, e.meta);
         progress[k] = "done";
         ok++;
       } catch (err) {
@@ -144,7 +152,7 @@
 
   const readyCount = $derived(pickList.filter((p) => p.chosen).length);
   const loadingCount = $derived(pickList.filter((p) => p.versions === null).length);
-  const color = $derived(TABS.find((t) => t.id === sourceId)!.color);
+  const color = $derived(ALL_TABS.find((t) => t.id === sourceId)!.color);
 
   function key2(e: KeyboardEvent) {
     if (e.key === "Escape") focus ? (focus = null) : onclose();
@@ -158,7 +166,7 @@
   <header>
     <div>
       <h2>Download {KIND_LABEL[kind]}</h2>
-      <p class="muted small">for <b style="color:var(--text)">{inst.name}</b> · Minecraft {inst.mc_version}{inst.loader ? ` · ${LOADER_LABEL[inst.loader]}` : ""}</p>
+      <p class="muted small">for <b style="color:var(--text)">{inst.name}</b>{world ? ` → world "${world}"` : ""} · Minecraft {inst.mc_version}{inst.loader && !worldKind ? ` · ${LOADER_LABEL[inst.loader]}` : ""}</p>
     </div>
     <span class="spacer"></span>
     {#if step === "browse"}
@@ -257,7 +265,7 @@
           <img src={e.item.icon_url || "/logo.png"} alt="" />
           <div class="rmeta static">
             <div class="row" style="gap:8px"><b class="clamp-1">{e.item.title}</b>{#if e.dependency}<span class="chip amber">Required library</span>{/if}{#if e.meta?.replaces}<span class="chip accent">Replaces current</span>{/if}</div>
-            <div class="dim small">{e.version.number ?? e.version.name}{e.version.size ? ` · ${bytes(e.version.size)}` : ""}{e.version.date ? ` · ${ago(e.version.date)}` : ""} · {TABS.find((t) => t.id === e.item.source)?.label}</div>
+            <div class="dim small">{e.version.number ?? e.version.name}{e.version.size ? ` · ${bytes(e.version.size)}` : ""}{e.version.date ? ` · ${ago(e.version.date)}` : ""} · {ALL_TABS.find((t) => t.id === e.item.source)?.label}</div>
           </div>
           <div class="ract">
             {#if st === "busy"}<div class="spin"></div>{:else if st === "done"}<span class="chip green"><Icon name="check" size={12} />Done</span>{:else if st === "error"}<span class="chip red">Failed</span>{:else if step === "review"}<button class="btn ghost sm icon" aria-label="Skip {e.item.title}" onclick={() => (entries = entries.filter((x) => x !== e))}><Icon name="x" size={14} /></button>{/if}

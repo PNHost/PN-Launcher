@@ -2,6 +2,7 @@ mod auth;
 mod config;
 mod content;
 mod error;
+mod extras;
 mod game;
 mod ini;
 mod index;
@@ -71,6 +72,14 @@ pub fn run() {
             game::list_logs,
             game::read_log,
             game::upload_log,
+            // Maps, schematics, datapacks
+            extras::install_map,
+            extras::install_schematic,
+            extras::list_schematics,
+            extras::remove_schematic,
+            extras::install_datapack,
+            extras::list_datapacks,
+            extras::remove_datapack,
             game::open_game_folder,
             game::list_worlds,
             game::list_screenshots,

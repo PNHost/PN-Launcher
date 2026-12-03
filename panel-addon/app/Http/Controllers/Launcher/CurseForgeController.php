@@ -21,6 +21,8 @@ class CurseForgeController extends Controller
         'modpacks' => CurseForgeClient::CLASS_MODPACKS,
         'resourcepacks' => CurseForgeClient::CLASS_RESOURCE_PACKS,
         'shaders' => 6552,
+        'maps' => CurseForgeClient::CLASS_WORLDS,
+        'datapacks' => CurseForgeClient::CLASS_DATAPACKS,
     ];
 
     public function __construct(private CurseForgeClient $client)
@@ -30,7 +32,7 @@ class CurseForgeController extends Controller
     public function search(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'kind' => 'required|in:mods,modpacks,resourcepacks,shaders',
+            'kind' => 'required|in:mods,modpacks,resourcepacks,shaders,maps,datapacks',
             'q' => 'nullable|string|max:100',
             'version' => 'nullable|string|max:32',
             'loader' => 'nullable|string|in:forge,fabric,quilt,neoforge',

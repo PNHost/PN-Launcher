@@ -46,6 +46,7 @@ src-tauri/
   - `mmc-pack.json`: components `net.minecraft`, plus `net.fabricmc.intermediary` and `net.fabricmc.fabric-loader`, or `org.quiltmc.quilt-loader`, or `net.minecraftforge`, or `net.neoforged`. Prism resolves the remaining dependencies (LWJGL, etc.) on first launch.
 - **No Prism windows:** on every launch the launcher sets `ShowConsole=false`, `ShowConsoleOnError=false` and `AutoCloseConsole=true`, and it never asks Prism to launch an instance that's already running (which would open Prism's console). Crashes are detected from new files in `crash-reports/` and shown in the launcher's own console.
 - **Launching:** `-l <id>`, with `-s <address>` to join a server directly.
+- **Maps** are extracted into `saves/<name>`; the world root is found by its `level.dat`. A map's resource pack, if it has one, goes into `resourcepacks/`. **Schematics** are saved by format: `.litematic` and `.nbt` go in `schematics/` (Litematica), and `.schem` and `.schematic` go in `config/worldedit/schematics/` (WorldEdit). **Datapacks** go into `saves/<world>/datapacks/`. Modrinth datapacks use the project's `datapack` loader builds.
 - **Modpacks:** Modrinth `.mrpack`, CurseForge (`manifest.json`, files via the Planet Nation relay) and Prism/MultiMC exports are all installed by the launcher itself. Prism's import window is never used.
 
 ## Content (like Prism Launcher)
@@ -71,6 +72,7 @@ src-tauri/
 | `mc_accounts`, `mc_profile`, `mc_skin_upload`, `mc_skin_url`, `mc_skin_reset`, `mc_cape` | Minecraft accounts, skins and capes |
 | `cf_request` | CurseForge via the Planet Nation relay |
 | `msa_start`, `msa_cancel`, `msa_remove`, `msa_set_default`, `msa_refresh` | Microsoft accounts (device-code sign-in); progress arrives on `msa-progress` |
+| `install_map`, `install_schematic`, `list_schematics`, `remove_schematic`, `install_datapack`, `list_datapacks`, `remove_datapack` | Maps, schematics and per-world datapacks |
 | `upload_log` | Share a log or crash report to Planet Nation Pastebin (redacted, gzipped, no API key) |
 | `game_log`, `list_logs`, `read_log` | Built-in game console (live `logs/latest.log`), old logs and crash reports |
 | `list_worlds`, `list_screenshots`, `delete_screenshot`, `open_game_folder` | Worlds, screenshots, folders |

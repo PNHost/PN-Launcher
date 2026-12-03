@@ -84,12 +84,40 @@
     };
   }
 
-  type Folder = "mods" | "resourcepacks" | "shaderpacks";
-  const TABS: { id: Folder; label: string; kind: "mods" | "resourcepacks" | "shaders"; icon: string }[] = [
+  type Folder = "mods" | "resourcepacks" | "shaderpacks" | "schematics";
+  const TABS: { id: Folder; label: string; kind: "mods" | "resourcepacks" | "shaders" | "schematics"; icon: string }[] = [
     { id: "mods", label: "Mods", kind: "mods", icon: "sparkles" },
     { id: "resourcepacks", label: "Resource packs", kind: "resourcepacks", icon: "image" },
     { id: "shaderpacks", label: "Shaders", kind: "shaders", icon: "sparkles" },
+    { id: "schematics", label: "Schematics", kind: "schematics", icon: "layers" },
   ];
+  /** Schematic rows also remember their folder and which mod reads them. */
+  let schemInfo = $state<Record<string, { folder: string; mod: string }>>({});
+  // Worlds tab: datapacks per world, and which downloader is open.
+  let openWorld = $state<string | null>(null);
+  let packs = $state<{ file: string; size: number; folder: boolean }[] | null>(null);
+  let worldBrowse = $state<{ kind: "maps" | "datapacks"; world: string | null } | null>(null);
+
+  async function loadPacks(world: string) {
+    packs = null;
+    packs = await api.listDatapacks(inst.id, world).catch(() => []);
+  }
+  function toggleWorld(world: string) {
+    openWorld = openWorld === world ? null : world;
+    if (openWorld) loadPacks(openWorld);
+  }
+  async function removePack(world: string, file: string) {
+    try {
+      await api.removeDatapack(inst.id, world, file);
+      packs = packs?.filter((p) => p.file !== file) ?? null;
+    } catch (e) {
+      app.error(e);
+    }
+  }
+  function refreshWorlds() {
+    api.worlds(inst.id).then((w) => (worlds = w)).catch(() => {});
+    if (openWorld) loadPacks(openWorld);
+  }
   let tab = $state<Folder>("mods");
   let files = $state<ContentFile[] | null>(null);
   let filter = $state("");
@@ -108,6 +136,12 @@
     files = null;
     updates = {};
     try {
+      if (tab === "schematics") {
+        const list = await api.listSchematics(inst.id);
+        schemInfo = Object.fromEntries(list.map((x) => [x.folder + "/" + x.file, { folder: x.folder, mod: x.mod }]));
+        files = list.map((x) => ({ file: x.file, raw: x.folder + "/" + x.file, enabled: true, size: x.size, meta: null }));
+        return;
+      }
       files = await api.instanceContent(inst.id, tab);
       // Icons for Modrinth-tracked content, in one request.
       const ids = [...new Set(files.filter((f) => f.meta?.provider === "modrinth" && f.meta.project_id).map((f) => f.meta!.project_id!))].filter((id) => !icons[id]);
@@ -138,7 +172,8 @@
 
   async function remove(f: ContentFile) {
     try {
-      await api.removeContent(inst.id, tab, f.raw);
+      if (tab === "schematics") await api.removeSchematic(inst.id, schemInfo[f.raw].folder, f.file);
+      else await api.removeContent(inst.id, tab, f.raw);
       files = files?.filter((x) => x !== f) ?? null;
       delete updates[f.raw];
     } catch (e) {
@@ -221,15 +256,34 @@
   {:else if page === "settings"}
     <InstanceSettings inst={live} onchanged={load} />
   {:else if page === "worlds"}
-    <div class="row" style="margin-bottom:12px"><span class="dim small">{worlds?.length ?? 0} worlds</span><span class="spacer"></span><button class="btn sm" onclick={() => api.openGameFolder(inst.id, "saves").catch((e) => app.error(e))}><Icon name="folder" size={13} /> Saves folder</button></div>
+    <div class="row" style="margin-bottom:12px">
+      <span class="dim small">{worlds?.length ?? 0} worlds</span><span class="spacer"></span>
+      <button class="btn sm" onclick={() => api.openGameFolder(inst.id, "saves").catch((e) => app.error(e))}><Icon name="folder" size={13} /> Saves folder</button>
+      <button class="btn play sm" onclick={() => (worldBrowse = { kind: "maps", world: null })}><Icon name="plus" size={13} /> Download maps</button>
+    </div>
     <div class="wgrid">
       {#if worlds === null}
         {#each Array(4) as _}<div class="skeleton" style="height:84px"></div>{/each}
       {:else}
         {#each worlds as w (w.folder)}
-          <div class="world card">
-            {#if w.icon && fileUrl(w.icon)}<img class="pixel" src={fileUrl(w.icon)} alt="" />{:else}<div class="ph big"><Icon name="globe" size={22} /></div>{/if}
-            <div style="min-width:0;flex:1"><b class="clamp-1">{w.folder}</b><div class="dim small">Played {ago(w.modified)} · {bytes(w.size)}</div></div>
+          <div class="world card" class:open={openWorld === w.folder}>
+            <div class="whead">
+              {#if w.icon && fileUrl(w.icon)}<img class="pixel" src={fileUrl(w.icon)} alt="" />{:else}<div class="ph big"><Icon name="globe" size={22} /></div>{/if}
+              <div style="min-width:0;flex:1"><b class="clamp-1">{w.folder}</b><div class="dim small">Played {ago(w.modified)} · {bytes(w.size)}</div></div>
+              <button class="btn sm" onclick={() => toggleWorld(w.folder)}><Icon name="file" size={13} /> Datapacks</button>
+            </div>
+            {#if openWorld === w.folder}
+              <div class="packs" transition:slide={{ duration: 200 }}>
+                {#if packs === null}<div class="skeleton" style="height:34px;border-radius:8px"></div>
+                {:else}
+                  {#each packs as pk (pk.file)}
+                    <div class="pk"><Icon name={pk.folder ? "folder" : "file"} size={13} /><span class="clamp-1" style="flex:1">{pk.file}</span><span class="dim small">{pk.folder ? "folder" : bytes(pk.size)}</span>
+                      <button class="btn ghost sm icon" aria-label="Remove {pk.file}" onclick={() => removePack(w.folder, pk.file)}><Icon name="trash" size={13} /></button></div>
+                  {:else}<div class="dim small">No datapacks in this world.</div>{/each}
+                {/if}
+                <button class="btn primary sm" onclick={() => (worldBrowse = { kind: "datapacks", world: w.folder })}><Icon name="plus" size={13} /> Add datapacks</button>
+              </div>
+            {/if}
           </div>
         {:else}
           <div class="empty" style="grid-column:1/-1"><div class="big">🌍</div><p>No worlds yet — create one in-game.</p></div>
@@ -259,9 +313,11 @@
       <input class="input" placeholder="Filter" bind:value={filter} />
     </div>
     <span class="spacer"></span>
+    {#if tab !== "schematics"}
     <button class="btn" disabled={checking || !files?.length} onclick={check}>
       {#if checking}<div class="spin"></div>{:else}<Icon name="refresh" size={15} />{/if} Check for updates
     </button>
+    {/if}
     {#if updCount}
       <button class="btn primary" transition:fly={{ x: 10, duration: 200 }} onclick={updateAll}><Icon name="download" size={15} /> Update all ({updCount})</button>
     {/if}
@@ -269,6 +325,9 @@
   </div>
 
   {#if running}<div class="note"><Icon name="sparkles" size={14} /> The game is running — changes apply the next time you start it.</div>{/if}
+  {#if tab === "schematics"}
+    <div class="note"><Icon name="layers" size={14} /> Schematics need a building mod in this instance: <b>Litematica</b> (.litematic, .nbt) or <b>WorldEdit</b> (.schem — load with <code>//schem load name</code>).</div>
+  {/if}
   {#if tab === "mods" && !inst.loader}
     <div class="note warn"><Icon name="key" size={14} /> This is a vanilla instance. Mods need Fabric, Quilt, Forge or NeoForge — create a modded instance to use them.</div>
   {/if}
@@ -298,14 +357,14 @@
             <div class="dim small clamp-1">{f.meta?.version_number ? `${f.meta.version_number} · ` : ""}{f.file}</div>
           </div>
           <span class="src" style="width:120px">
-            {#if f.meta?.provider}<span class="chip {f.meta.provider}">{srcLabel[f.meta.provider]}</span>{:else}<span class="dim small">Local file</span>{/if}
+            {#if tab === "schematics"}<span class="chip accent">{schemInfo[f.raw]?.mod}</span>{:else if f.meta?.provider}<span class="chip {f.meta.provider}">{srcLabel[f.meta.provider]}</span>{:else}<span class="dim small">Local file</span>{/if}
           </span>
           <span class="dim small" style="width:70px">{bytes(f.size)}</span>
           <div class="acts">
             {#if u}
               <button class="btn primary sm" disabled={updating.has(f.raw)} onclick={() => update(f.raw)}>{#if updating.has(f.raw)}<div class="spin" style="width:13px;height:13px"></div>{:else}Update{/if}</button>
             {/if}
-            <button class="switch" class:on={f.enabled} role="switch" aria-checked={f.enabled} aria-label="{f.enabled ? 'Disable' : 'Enable'} {f.meta?.name ?? f.file}" onclick={() => toggle(f)}><span></span></button>
+            {#if tab !== "schematics"}<button class="switch" class:on={f.enabled} role="switch" aria-checked={f.enabled} aria-label="{f.enabled ? 'Disable' : 'Enable'} {f.meta?.name ?? f.file}" onclick={() => toggle(f)}><span></span></button>{/if}
             <button class="btn ghost sm icon" aria-label="Remove {f.meta?.name ?? f.file}" onclick={() => remove(f)}><Icon name="trash" size={14} /></button>
           </div>
         </div>
@@ -331,6 +390,11 @@
   <ContentBrowser {inst} kind={current.kind} installed={files ?? []} onclose={() => (browsing = false)} ondone={load} />
 {/if}
 
+{#if worldBrowse}
+  {@const wb = worldBrowse}
+  <ContentBrowser {inst} kind={wb.kind} world={wb.world} installed={[]} onclose={() => (worldBrowse = null)} ondone={refreshWorlds} />
+{/if}
+
 <style>
   .head { padding: 18px 22px 20px; border-radius: 20px; margin-bottom: 18px; background: radial-gradient(500px 200px at 90% 0%, hsl(var(--h) 70% 45% / 0.35), transparent 70%), var(--surface); border: 1px solid var(--border); }
   .pic { position: relative; flex: none; }
@@ -341,8 +405,13 @@
   .pages button:hover { color: var(--text); }
   .pages button.on { color: white; border-bottom-color: var(--accent); }
   .wgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
-  .world { display: flex; align-items: center; gap: 12px; padding: 12px; }
-  .world img, .ph.big { width: 56px; height: 56px; border-radius: 8px; flex: none; }
+  .world { padding: 12px; }
+  .world.open { grid-column: 1 / -1; }
+  .whead { display: flex; align-items: center; gap: 12px; }
+  .whead img, .ph.big { width: 56px; height: 56px; border-radius: 8px; flex: none; }
+  .packs { display: grid; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); justify-items: start; }
+  .pk { width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; border-radius: 8px; background: var(--surface); font-size: 13px; }
+  .note code { font-family: var(--mono); background: rgba(0, 0, 0, 0.3); padding: 1px 6px; border-radius: 5px; }
   .sgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
   .shot { position: relative; aspect-ratio: 16/9; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: rgba(0, 0, 0, 0.3); cursor: zoom-in; }
   .shot img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.4s var(--ease); }

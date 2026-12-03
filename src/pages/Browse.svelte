@@ -3,17 +3,21 @@
   import { app } from "../lib/app.svelte";
   import { api, openUrl, type Instance } from "../lib/bridge";
   import { RP_CATEGORIES, RP_RESOLUTIONS, type ContentKind } from "../lib/pn";
-  import { SOURCES, bestVersion, plan, type Item, type SourceId, type Version } from "../lib/sources";
+  import { SOURCES, bestVersion, plan, versionFor, installWorldContent, WORLD_KINDS, type Item, type SourceId, type Version } from "../lib/sources";
   import { compact, markdown, sanitize, bytes, LOADER_LABEL } from "../lib/format";
   import Icon from "../components/Icon.svelte";
   import Modal from "../components/Modal.svelte";
   import InstancePicker from "../components/InstancePicker.svelte";
+  import WorldPicker from "../components/WorldPicker.svelte";
 
   const KINDS: { id: ContentKind; label: string; icon: string }[] = [
     { id: "modpacks", label: "Modpacks", icon: "layers" },
     { id: "mods", label: "Mods", icon: "sparkles" },
     { id: "shaders", label: "Shaders", icon: "sparkles" },
     { id: "resourcepacks", label: "Resource Packs", icon: "image" },
+    { id: "maps", label: "Maps", icon: "globe" },
+    { id: "schematics", label: "Schematics", icon: "layers" },
+    { id: "datapacks", label: "Datapacks", icon: "file" },
   ];
   const SOURCE_TABS: { id: SourceId; label: string; color: string }[] = [
     { id: "planetnation", label: "Planet Nation", color: "#5b8cff" },
@@ -37,6 +41,8 @@
   let galleryIdx = $state(0);
   let picking = $state<Item | null>(null);
   let installing = $state<string | null>(null);
+  /** Datapack waiting for a world to be picked. */
+  let worldFor = $state<{ item: Item; inst: Instance } | null>(null);
 
   const target = $derived(app.instances.find((i) => i.id === app.targetInstance) ?? null);
   const releases = $derived(app.versions.filter((v) => v.type === "release").slice(0, 80));
@@ -46,6 +52,7 @@
 
   function setSource(s: SourceId) {
     sourceId = s;
+    if (!SOURCES[s].kinds.includes(app.browseKind)) app.browseKind = SOURCES[s].kinds[0];
     loader = "";
     sort = "";
     try { localStorage.setItem("pn.source", s); } catch {}
@@ -119,15 +126,30 @@
     } catch {}
   }
 
-  const folder: Record<ContentKind, string> = { modpacks: "", mods: "mods", shaders: "shaderpacks", resourcepacks: "resourcepacks" };
+  const folder: Record<ContentKind, string> = { modpacks: "", mods: "mods", shaders: "shaderpacks", resourcepacks: "resourcepacks", maps: "", schematics: "", datapacks: "" };
 
   let packVersions = $state<Version[] | null>(null);
   let packVersion = $state<string>("");
 
-  async function install(it: Item, inst?: Instance, versionId?: string) {
+  async function install(it: Item, inst?: Instance, versionId?: string, world?: string) {
+    if (kind === "datapacks" && inst && !world) {
+      worldFor = { item: it, inst };
+      return;
+    }
     installing = it.id;
     try {
       const src = SOURCES[it.source];
+      if (WORLD_KINDS.includes(kind)) {
+        if (!inst) return;
+        const v = await versionFor(kind, it, inst);
+        if (!v) throw new Error(`${it.title} has no version for Minecraft ${inst.mc_version}.`);
+        const saved = await installWorldContent(kind, it, v, inst, world);
+        app.toast(
+          kind === "maps" ? `Added the world "${saved}" to ${inst.name}` : kind === "schematics" ? `Saved ${saved} to ${inst.name} — open it with ${/\.(litematic|nbt)$/i.test(saved) ? "Litematica" : "WorldEdit (//schem load)"}` : `Added ${it.title} to the world "${world}"`,
+          "success",
+        );
+        return;
+      }
       if (kind === "modpacks") {
         const vs = await src.versions(kind, it, null);
         const v = (versionId && vs.find((x) => x.id === versionId)) || bestVersion(vs);
@@ -188,7 +210,7 @@
   </div>
 
   <div class="kinds">
-    {#each KINDS as k}
+    {#each KINDS.filter((k) => source.kinds.includes(k.id)) as k}
       <button class="kind" class:on={kind === k.id} onclick={() => setKind(k.id)}>
         <Icon name={k.icon} size={16} /> {k.label}
       </button>
@@ -265,6 +287,8 @@
               <div class="tags">
                 {#each (it.loaders?.length ? it.loaders : (it.categories ?? [])).slice(0, 2) as l}<span class="chip accent">{LOADER_LABEL[l] ?? l}</span>{/each}
                 {#if it.resolution}<span class="chip">{it.resolution}</span>{/if}
+                {#if it.format}<span class="chip accent">.{it.format}</span>{/if}
+                {#if it.size}<span class="chip">{it.size.x}×{it.size.y}×{it.size.z}</span>{/if}
                 {#if it.game_versions?.length}<span class="chip">{it.game_versions[0]}{it.game_versions.length > 1 ? ` +${it.game_versions.length - 1}` : ""}</span>{/if}
               </div>
             </button>
@@ -315,6 +339,11 @@
         {#if d.page_url}<button class="btn sm" onclick={() => openUrl(d.page_url!)}><Icon name="external" size={14} /> View page</button>{/if}
       </div>
     </div>
+    {#if d.source === "planetnation" && (kind === "schematics" || kind === "maps")}
+      <iframe class="preview3d" title="{d.title} in 3D" loading="lazy" allowfullscreen
+        src="https://planetnation.org/{kind}/embed?id={encodeURIComponent(d.id)}{kind === 'schematics' ? '&spin=1' : ''}"></iframe>
+      {#if kind === "schematics" && d.size}<p class="dim small" style="margin-top:8px">{d.size.x}×{d.size.y}×{d.size.z} blocks{d.block_count ? ` · ${d.block_count.toLocaleString()} blocks placed` : ""} · .{d.format} — {d.format === "litematic" || d.format === "nbt" ? "load it with Litematica" : "load it with WorldEdit: //schem load"}</p>{/if}
+    {/if}
     {#if d.gallery?.length}
       <div class="gallery">
         {#key galleryIdx}<img src={d.gallery[galleryIdx]} alt="" in:fade={{ duration: 250 }} />{/key}
@@ -329,6 +358,11 @@
       {#if d.description_html}{@html sanitize(d.description_html)}{:else if d.description}{@html markdown(d.description)}{:else}<p>{d.short_description}</p>{/if}
     </div>
   </Modal>
+{/if}
+
+{#if worldFor}
+  {@const w = worldFor}
+  <WorldPicker inst={w.inst} title="Add {w.item.title} to a world" onclose={() => (worldFor = null)} onpick={(world) => { const job = w; worldFor = null; install(job.item, job.inst, undefined, world); }} />
 {/if}
 
 {#if picking}
@@ -374,6 +408,7 @@
   .credit { text-align: center; margin-top: 22px; }
   .dhead { display: flex; gap: 16px; align-items: flex-start; }
   .dhead > img { width: 76px; height: 76px; border-radius: 16px; object-fit: cover; flex: none; }
+  .preview3d { width: 100%; aspect-ratio: 16/9; margin-top: 16px; border: 0; border-radius: 14px; background: rgba(0, 0, 0, 0.35); }
   .gallery { position: relative; margin-top: 16px; border-radius: 14px; overflow: hidden; background: rgba(0, 0, 0, 0.35); aspect-ratio: 16/9; display: grid; }
   .gallery img { grid-area: 1/1; width: 100%; height: 100%; object-fit: cover; }
   .gnav { position: absolute; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, 0.5); color: white; display: grid; place-items: center; cursor: pointer; backdrop-filter: blur(8px); }
