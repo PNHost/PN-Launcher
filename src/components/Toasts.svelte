@@ -15,7 +15,7 @@
         {#if d.stage === "done"}<Icon name="check" size={16} />{:else if d.stage === "error"}<Icon name="x" size={16} />{:else}<div class="spin"></div>{/if}
         <div class="clamp-1" style="flex:1">{d.label}</div>
         <span class="dim">
-          {#if d.stage === "installing"}{d.done}/{d.total}{:else if d.stage === "prism"}Opened in Prism{:else if d.total}{Math.round((d.done / d.total) * 100)}%{/if}
+          {#if d.stage === "installing"}{d.done}/{d.total}{:else if d.stage === "prism"}Importing{:else if d.total}{Math.round((d.done / d.total) * 100)}%{/if}
         </span>
       </div>
       <div class="bar"><div style="width:{d.total ? Math.min(100, (d.done / d.total) * 100) : d.stage === 'done' ? 100 : 30}%" class:indet={!d.total && d.stage !== "done"}></div></div>

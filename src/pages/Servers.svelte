@@ -4,6 +4,7 @@
   import { api, openUrl, type Instance } from "../lib/bridge";
   import { listServers, getServer, listContent, submitServerLink, GAME_MODES, type Server, type ContentItem } from "../lib/pn";
   import { compact, motd, markdown, LOADER_LABEL } from "../lib/format";
+  import InstanceIcon from "../components/InstanceIcon.svelte";
   import Icon from "../components/Icon.svelte";
   import Modal from "../components/Modal.svelte";
   import CreateInstance from "../components/CreateInstance.svelte";
@@ -120,7 +121,7 @@
       const r = await api.installModpack(p.download_url, p.title);
       await app.refreshInstances();
       if (r.instance) play(r.instance, s);
-      else app.toast("Prism is importing this modpack. Join from its instance once it's done.", "info");
+      else app.toast("That modpack couldn't be set up.", "error");
     } catch (e) {
       app.error(e);
     } finally {
@@ -256,7 +257,7 @@
     <div class="col" style="gap:8px">
       {#each ranked as r (r.inst.id)}
         <button class="opt" class:warn={r.fit === "maybe"} onclick={() => play(r.inst, s)}>
-          <div class="ib">{r.inst.name[0]?.toUpperCase()}</div>
+          <InstanceIcon inst={r.inst} size={38} />
           <div style="flex:1;min-width:0">
             <div class="clamp-1" style="font-weight:650">{r.inst.name}</div>
             <div class="dim" style="font-size:12px">{r.inst.mc_version} · {r.inst.loader ? LOADER_LABEL[r.inst.loader] : "Vanilla"}</div>
@@ -338,7 +339,6 @@
   .opt { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); text-align: left; cursor: pointer; font: inherit; transition: all 0.2s var(--ease); }
   .opt:not(.static):hover { border-color: rgba(61, 220, 151, 0.5); background: rgba(61, 220, 151, 0.06); transform: translateX(3px); }
   .opt.static { cursor: default; }
-  .ib { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; background: linear-gradient(135deg, #2a3a6e, #3b2a6e); flex: none; }
   .joinbest { margin-top: 18px; width: 100%; display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 0; border-radius: 14px; cursor: pointer; color: #04140c; font: inherit; background: linear-gradient(135deg, var(--green), var(--green-2)); box-shadow: 0 8px 26px rgba(61, 220, 151, 0.35); transition: transform 0.2s var(--ease), filter 0.2s; }
   .joinbest:hover { filter: brightness(1.07); transform: translateY(-1px); }
   .joinbest .chip { background: rgba(0, 0, 0, 0.2); border-color: transparent; color: #04140c; font-family: var(--mono); }

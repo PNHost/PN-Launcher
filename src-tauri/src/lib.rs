@@ -2,8 +2,11 @@ mod auth;
 mod config;
 mod content;
 mod error;
+mod game;
+mod ini;
 mod index;
 mod minecraft;
+mod msa;
 mod panel;
 mod prism;
 mod state;
@@ -42,6 +45,11 @@ pub fn run() {
             minecraft::mc_skin_url,
             minecraft::mc_skin_reset,
             minecraft::mc_cape,
+            msa::msa_start,
+            msa::msa_cancel,
+            msa::msa_remove,
+            msa::msa_set_default,
+            msa::msa_refresh,
             prism::mc_versions,
             prism::loader_versions,
             prism::list_instances,
@@ -58,6 +66,21 @@ pub fn run() {
             content::install_content,
             content::install_modpack,
             content::cf_request,
+            // Instance details (console, worlds, screenshots, picture, settings)
+            game::game_log,
+            game::list_logs,
+            game::read_log,
+            game::open_game_folder,
+            game::list_worlds,
+            game::list_screenshots,
+            game::delete_screenshot,
+            game::set_instance_icon,
+            game::clear_instance_icon,
+            game::get_global_settings,
+            game::save_global_settings,
+            game::get_instance_settings,
+            game::save_instance_settings,
+            game::change_instance_version,
         ])
         .run(tauri::generate_context!())
         .expect("error while running PN Launcher");

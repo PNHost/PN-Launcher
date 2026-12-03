@@ -7,7 +7,7 @@ use crate::prism::{self, content_folder, game_dir, instance_dir, Instance};
 use crate::state::AppState;
 use futures_util::StreamExt;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -187,6 +187,8 @@ fn safe_rel_path(p: &str) -> Option<PathBuf> {
 pub struct ModpackResult {
     instance: Option<Instance>,
     handed_to_prism: bool,
+    /// CurseForge files whose authors don't allow third-party downloads (download these by hand).
+    blocked: Vec<Value>,
 }
 
 /// Install a modpack. Modrinth `.mrpack` packs are installed natively as a new instance; any
@@ -218,9 +220,9 @@ pub async fn install_modpack(
     };
 
     let Some(index) = index else {
-        prism::import_with_prism(&app, &archive)?;
-        emit(&app, &job, &name, 0, None, "prism");
-        return Ok(ModpackResult { instance: None, handed_to_prism: true });
+        let r = install_other_pack(&app, &state, &archive, &name, &job).await;
+        let _ = std::fs::remove_file(&archive);
+        return r;
     };
 
     // --- Modrinth pack ---
@@ -298,7 +300,7 @@ pub async fn install_modpack(
     }
     let _ = std::fs::remove_file(&archive);
     emit(&app, &job, &pack_name, total, Some(total), "done");
-    Ok(ModpackResult { instance: Some(inst), handed_to_prism: false })
+    Ok(ModpackResult { instance: Some(inst), handed_to_prism: false, blocked: vec![] })
 }
 
 // ---------------- CurseForge (through Planet Nation) ----------------
@@ -336,4 +338,129 @@ pub async fn cf_request(
     }
     let msg = v.get("error").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("CurseForge request failed (HTTP {status})."));
     Err(AppError::Msg(msg))
+}
+
+// ---------------- CurseForge & Prism/MultiMC packs (no Prism window) ----------------
+
+fn read_zip_json(archive: &Path, name: &str) -> Option<Value> {
+    let f = std::fs::File::open(archive).ok()?;
+    let mut zip = zip::ZipArchive::new(f).ok()?;
+    let mut e = zip.by_name(name).ok()?;
+    let mut s = String::new();
+    e.read_to_string(&mut s).ok()?;
+    serde_json::from_str(&s).ok()
+}
+
+/// Copies every zip entry under `prefix` into `dest` (path-traversal safe).
+fn extract_prefix(archive: &Path, prefix: &Path, dest: &Path) -> Result<()> {
+    let f = std::fs::File::open(archive)?;
+    let mut zip = zip::ZipArchive::new(f)?;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i)?;
+        let Some(enclosed) = entry.enclosed_name() else { continue };
+        let Ok(rel) = enclosed.strip_prefix(prefix) else { continue };
+        if rel.as_os_str().is_empty() {
+            continue;
+        }
+        let out = dest.join(rel);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&out)?;
+            continue;
+        }
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut w = std::fs::File::create(&out)?;
+        std::io::copy(&mut entry, &mut w)?;
+    }
+    Ok(())
+}
+
+async fn install_other_pack(app: &AppHandle, state: &AppState, archive: &Path, name: &str, job: &str) -> Result<ModpackResult> {
+    // --- CurseForge (manifest.json) ---
+    if let Some(m) = read_zip_json(archive, "manifest.json").filter(|m| m["manifestType"] == "minecraftModpack") {
+        let mc = m.pointer("/minecraft/version").and_then(Value::as_str).ok_or_else(|| AppError::msg("Modpack has no Minecraft version."))?;
+        let loader_id = m.pointer("/minecraft/modLoaders").and_then(Value::as_array).and_then(|a| {
+            a.iter().find(|l| l["primary"].as_bool().unwrap_or(false)).or_else(|| a.first()).and_then(|l| l["id"].as_str())
+        });
+        let (loader, lv) = match loader_id.and_then(|id| id.split_once('-')) {
+            Some((l @ ("forge" | "neoforge" | "fabric" | "quilt"), v)) => (Some(l), Some(v.to_string())),
+            _ => (None, None),
+        };
+        let pack_name = m["name"].as_str().unwrap_or(name).to_string();
+        let inst = prism::create_instance_sync(&pack_name, mc, loader, lv.as_deref(), None)?;
+        let gdir = game_dir(Path::new(&inst.path));
+        let files: Vec<Value> = m["files"].as_array().cloned().unwrap_or_default();
+        let total = files.len() as u64;
+        let token = crate::auth::access_token(state).await?;
+        let mut blocked = Vec::new();
+        for (n, f) in files.iter().enumerate() {
+            let (Some(p), Some(fid)) = (f["projectID"].as_i64(), f["fileID"].as_i64()) else { continue };
+            let res: Value = state
+                .http
+                .get(format!("{}/api/launcher/curseforge/mod/{p}/files/{fid}/download", crate::config::PANEL_URL))
+                .bearer_auth(&token)
+                .header(reqwest::header::ACCEPT, "application/json")
+                .send()
+                .await?
+                .json()
+                .await
+                .map_err(|_| AppError::msg("CurseForge isn't available yet — the Planet Nation relay isn't installed."))?;
+            if let Some(err) = res.get("error").and_then(Value::as_str) {
+                return Err(AppError::msg(err.to_string()));
+            }
+            match res["url"].as_str() {
+                Some(url) => {
+                    let fname = url.rsplit('/').next().unwrap_or("file.jar");
+                    let fname = percent_encoding::percent_decode_str(fname).decode_utf8_lossy().to_string();
+                    let folder = if fname.ends_with(".zip") { "resourcepacks" } else { "mods" };
+                    download(app, &state.http, url, &gdir.join(folder), &sanitize_filename(&fname), job).await?;
+                }
+                None => blocked.push(json!({"project_id": p, "file_id": fid, "page_url": res["page_url"]})),
+            }
+            emit(app, job, &pack_name, n as u64 + 1, Some(total), "installing");
+        }
+        let overrides = m["overrides"].as_str().unwrap_or("overrides");
+        extract_prefix(archive, Path::new(overrides), &gdir)?;
+        emit(app, job, &pack_name, total, Some(total), "done");
+        return Ok(ModpackResult { instance: Some(inst), handed_to_prism: false, blocked });
+    }
+
+    // --- Prism / MultiMC export (instance.cfg at the root or in one top folder) ---
+    let top = {
+        let f = std::fs::File::open(archive)?;
+        let zip = zip::ZipArchive::new(f)?;
+        let names: Vec<String> = zip.file_names().map(str::to_string).collect();
+        names.iter().find(|n| n.ends_with("instance.cfg") && n.matches('/').count() <= 1).map(|n| n.trim_end_matches("instance.cfg").to_string())
+    };
+    if let Some(top) = top {
+        let cfg_text = {
+            let f = std::fs::File::open(archive)?;
+            let mut zip = zip::ZipArchive::new(f)?;
+            let mut e = zip.by_name(&format!("{top}instance.cfg"))?;
+            let mut s = String::new();
+            e.read_to_string(&mut s)?;
+            s
+        };
+        let pack_name = cfg_text
+            .lines()
+            .find_map(|l| l.strip_prefix("name="))
+            .map(|n| n.trim().trim_matches('"').to_string())
+            .unwrap_or_else(|| name.to_string());
+        // Create the folder through the normal path (unique id), then overwrite with the pack.
+        let inst = prism::create_instance_sync(&pack_name, "1.21.4", None, None, None)?;
+        let dir = PathBuf::from(&inst.path);
+        let _ = std::fs::remove_dir_all(dir.join("minecraft"));
+        extract_prefix(archive, Path::new(top.trim_end_matches('/')), &dir)?;
+        if !dir.join("mmc-pack.json").is_file() {
+            return Err(AppError::msg("That pack is missing its mmc-pack.json."));
+        }
+        crate::ini::set(&dir.join("instance.cfg"), &[("name", Some(pack_name.clone()))])?;
+        emit(app, job, &pack_name, 1, Some(1), "done");
+        let inst = prism::read_instance(&dir).ok_or_else(|| AppError::msg("Couldn't read the imported instance."))?;
+        return Ok(ModpackResult { instance: Some(inst), handed_to_prism: false, blocked: vec![] });
+    }
+
+    emit(app, job, name, 0, None, "error");
+    Err(AppError::msg("That modpack format isn't supported (use Modrinth .mrpack, CurseForge or Prism/MultiMC exports)."))
 }

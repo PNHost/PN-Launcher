@@ -44,8 +44,9 @@ src-tauri/
 - **Instances** are written in Prism's format:
   - `instance.cfg`: `InstanceType=OneSix`, `name=…`
   - `mmc-pack.json`: components `net.minecraft`, plus `net.fabricmc.intermediary` and `net.fabricmc.fabric-loader`, or `org.quiltmc.quilt-loader`, or `net.minecraftforge`, or `net.neoforged`. Prism resolves the remaining dependencies (LWJGL, etc.) on first launch.
+- **No Prism windows:** on every launch the launcher sets `ShowConsole=false`, `ShowConsoleOnError=false` and `AutoCloseConsole=true`, and it never asks Prism to launch an instance that's already running (which would open Prism's console). Crashes are detected from new files in `crash-reports/` and shown in the launcher's own console.
 - **Launching:** `-l <id>`, with `-s <address>` to join a server directly.
-- **Modpacks:** Modrinth `.mrpack` packs are installed natively (with SHA-1 checks and overrides). Other formats (CurseForge, Prism/MultiMC, ATLauncher) go to Prism's importer with `-I`.
+- **Modpacks:** Modrinth `.mrpack`, CurseForge (`manifest.json`, files via the Planet Nation relay) and Prism/MultiMC exports are all installed by the launcher itself. Prism's import window is never used.
 
 ## Content (like Prism Launcher)
 
@@ -69,6 +70,11 @@ src-tauri/
 | `running_instances`, `stop_instance` | Running games and closing them |
 | `mc_accounts`, `mc_profile`, `mc_skin_upload`, `mc_skin_url`, `mc_skin_reset`, `mc_cape` | Minecraft accounts, skins and capes |
 | `cf_request` | CurseForge via the Planet Nation relay |
+| `msa_start`, `msa_cancel`, `msa_remove`, `msa_set_default`, `msa_refresh` | Microsoft accounts (device-code sign-in); progress arrives on `msa-progress` |
+| `game_log`, `list_logs`, `read_log` | Built-in game console (live `logs/latest.log`), old logs and crash reports |
+| `list_worlds`, `list_screenshots`, `delete_screenshot`, `open_game_folder` | Worlds, screenshots, folders |
+| `set_instance_icon`, `clear_instance_icon` | Any image as the instance picture (stored as a Prism icon) |
+| `get/save_instance_settings`, `get/save_global_settings`, `change_instance_version` | Memory, Java arguments, window size, version & loader |
 | `install_content`, `install_modpack` | Planet Nation downloads; progress arrives on `download-progress` |
 
 ## Browser preview

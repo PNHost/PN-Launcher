@@ -5,6 +5,7 @@
   import { api } from "../lib/bridge";
   import { latestRelease, listServers, listContent, avatar, type Server, type ContentItem } from "../lib/pn";
   import { duration, ago, motd, compact, sanitize, LOADER_LABEL } from "../lib/format";
+  import InstanceIcon from "../components/InstanceIcon.svelte";
   import Icon from "../components/Icon.svelte";
   import Modal from "../components/Modal.svelte";
   import PlayButton from "../components/PlayButton.svelte";
@@ -54,7 +55,7 @@
         <div class="no-acc glass">
           <Icon name="user" size={28} />
           <p class="muted">No Minecraft account yet</p>
-          <button class="btn sm" onclick={() => api.openPrism().catch((e) => app.error(e))}>Add Microsoft account</button>
+          <button class="btn sm" onclick={() => app.addAccount()}>Add Microsoft account</button>
         </div>
       {/if}
     </div>
@@ -66,7 +67,7 @@
       {#each recent as inst, i (inst.id)}
         <button class="rcard card hover" in:fly={{ y: 16, duration: 450, delay: 60 * i }} onclick={() => app.launch(inst)}>
           <div class="rcover" style="--h:{(inst.name.charCodeAt(0) * 37) % 360}">
-            <span>{inst.name[0]?.toUpperCase()}</span>
+            <InstanceIcon {inst} cover />
             {#if app.games[inst.id] === "running"}<span class="chip green rlive"><span class="dot on"></span>Running</span>{:else}<div class="rplay"><Icon name="play" size={20} fill /></div>{/if}
           </div>
           <div class="rmeta">

@@ -9,7 +9,7 @@ use crate::config::prism_root;
 use crate::error::{AppError, Result};
 use crate::state::AppState;
 use serde_json::{json, Value};
-use tauri::State;
+use tauri::{AppHandle, State};
 
 const MC_API: &str = "https://api.minecraftservices.com/minecraft/profile";
 
@@ -72,11 +72,22 @@ fn mc_token(uuid: &str) -> Result<(String, String)> {
     let exp = acc.pointer("/ygg/exp").and_then(Value::as_i64).unwrap_or(0);
     if token.is_empty() || exp <= now() + 30 {
         return Err(AppError::msg(format!(
-            "The Minecraft session for {name} has expired. Press Play once with this account (or open \
-             Prism → Accounts → Refresh) so it can sign in again, then try again."
+            "The Minecraft session for {name} has expired."
         )));
     }
     Ok((token.to_string(), name))
+}
+
+/// A valid Minecraft token for the account, renewing the session first if it has expired.
+async fn token(app: &AppHandle, state: &AppState, uuid: &str) -> Result<(String, String)> {
+    match mc_token(uuid) {
+        Ok(t) => Ok(t),
+        Err(e) if e.to_string().contains("has expired") => {
+            crate::msa::refresh(app, &state.http, uuid).await?;
+            mc_token(uuid)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 async fn check(res: reqwest::Response, name: &str) -> Result<Value> {
@@ -111,15 +122,15 @@ fn variant(v: &str) -> Result<&'static str> {
 
 /// Live profile from Mojang: all skins and capes the account owns, with which are active.
 #[tauri::command]
-pub async fn mc_profile(state: State<'_, AppState>, uuid: String) -> Result<Value> {
-    let (token, name) = mc_token(&uuid)?;
+pub async fn mc_profile(app: AppHandle, state: State<'_, AppState>, uuid: String) -> Result<Value> {
+    let (token, name) = token(&app, &state, &uuid).await?;
     check(state.http.get(MC_API).bearer_auth(token).send().await?, &name).await
 }
 
 /// Upload a skin PNG (64×64 or legacy 64×32).
 #[tauri::command]
-pub async fn mc_skin_upload(state: State<'_, AppState>, uuid: String, model: String, png: Vec<u8>) -> Result<Value> {
-    let (token, name) = mc_token(&uuid)?;
+pub async fn mc_skin_upload(app: AppHandle, state: State<'_, AppState>, uuid: String, model: String, png: Vec<u8>) -> Result<Value> {
+    let (token, name) = token(&app, &state, &uuid).await?;
     if png.len() > 64 * 1024 || !png.starts_with(&[0x89, b'P', b'N', b'G']) {
         return Err(AppError::msg("That isn't a skin file — pick a 64×64 PNG."));
     }
@@ -130,8 +141,8 @@ pub async fn mc_skin_upload(state: State<'_, AppState>, uuid: String, model: Str
 
 /// Apply a skin from a public URL (e.g. a Planet Nation Skin Library `direct_url`).
 #[tauri::command]
-pub async fn mc_skin_url(state: State<'_, AppState>, uuid: String, model: String, url: String) -> Result<Value> {
-    let (token, name) = mc_token(&uuid)?;
+pub async fn mc_skin_url(app: AppHandle, state: State<'_, AppState>, uuid: String, model: String, url: String) -> Result<Value> {
+    let (token, name) = token(&app, &state, &uuid).await?;
     if !url.starts_with("https://") {
         return Err(AppError::msg("Skin links must be https."));
     }
@@ -141,15 +152,15 @@ pub async fn mc_skin_url(state: State<'_, AppState>, uuid: String, model: String
 
 /// Go back to the default skin.
 #[tauri::command]
-pub async fn mc_skin_reset(state: State<'_, AppState>, uuid: String) -> Result<Value> {
-    let (token, name) = mc_token(&uuid)?;
+pub async fn mc_skin_reset(app: AppHandle, state: State<'_, AppState>, uuid: String) -> Result<Value> {
+    let (token, name) = token(&app, &state, &uuid).await?;
     check(state.http.delete(format!("{MC_API}/skins/active")).bearer_auth(token).send().await?, &name).await
 }
 
 /// Show one of the account's capes, or hide the cape (`cape_id = None`).
 #[tauri::command]
-pub async fn mc_cape(state: State<'_, AppState>, uuid: String, cape_id: Option<String>) -> Result<Value> {
-    let (token, name) = mc_token(&uuid)?;
+pub async fn mc_cape(app: AppHandle, state: State<'_, AppState>, uuid: String, cape_id: Option<String>) -> Result<Value> {
+    let (token, name) = token(&app, &state, &uuid).await?;
     let url = format!("{MC_API}/capes/active");
     let req = match cape_id {
         Some(id) if !id.is_empty() => {

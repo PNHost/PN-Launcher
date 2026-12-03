@@ -12,6 +12,8 @@ pub struct AppState {
     pub panel_lock: Mutex<()>,
     /// Open live consoles, keyed by panel server identifier.
     pub consoles: std::sync::Mutex<HashMap<String, mpsc::UnboundedSender<String>>>,
+    /// Generation counter for the Microsoft sign-in poller (bumped to cancel).
+    pub msa_gen: std::sync::atomic::AtomicU64,
 }
 
 impl AppState {
@@ -29,6 +31,7 @@ impl AppState {
             panel: Mutex::new(None),
             panel_lock: Mutex::new(()),
             consoles: Default::default(),
+            msa_gen: Default::default(),
         }
     }
 }

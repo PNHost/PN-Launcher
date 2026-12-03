@@ -10,7 +10,7 @@
 | Planet Nation **access token** | Memory only | Lasts 1 hour and is never written to disk. |
 | Game panel **session** | Memory only | Comes from the panel's own Planet Nation SSO. Ends when the launcher closes or you sign out. |
 | Planet Nation web session (cookies) | The sign-in webview's private data folder | Lets you sign in once and then reach the panel silently, like a browser. Cleared on **Sign out** via `/oauth/logout`. |
-| Minecraft / Microsoft account tokens | Prism Launcher's `accounts.json` | Prism handles Microsoft sign-in and owns these. PN Launcher reads profile names and UUIDs for display. For **skin and cape changes only**, it reads that account's short-lived Minecraft access token (valid about 24 h) and sends it in one request to Mojang's official `api.minecraftservices.com`. The token never reaches the UI and is never logged or copied. |
+| Minecraft / Microsoft account tokens | Prism's `accounts.json` (the game engine's account file) | Microsoft sign-in happens in PN Launcher with Microsoft's device-code flow: the password is typed only on microsoft.com. The tokens are written to the engine's account file in Prism's format, so the game can use and refresh them. Prism Launcher's public Microsoft app ID is used by default (override with `PN_MSA_CLIENT_ID`). The UI never receives these tokens. PN Launcher reads profile names and UUIDs for display. For **skin and cape changes only**, it reads that account's short-lived Minecraft access token (valid about 24 h) and sends it in one request to Mojang's official `api.minecraftservices.com`. The token never reaches the UI and is never logged or copied. |
 
 What is **never** stored or shipped:
 

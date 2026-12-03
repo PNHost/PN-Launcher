@@ -133,8 +133,9 @@
         const v = (versionId && vs.find((x) => x.id === versionId)) || bestVersion(vs);
         if (!v) throw new Error(`${it.title} has no downloadable version.`);
         const r = await api.installModpack(await src.url(it, v), it.title);
-        if (r.handed_to_prism) app.toast("Prism is importing this modpack — follow its window. It appears in Instances when done.", "info");
-        else app.toast(`${it.title} is ready to play!`, "success", r.instance ? { label: "Play", run: () => app.launch(r.instance!) } : undefined);
+        if (r.blocked?.length)
+          app.toast(`${r.blocked.length} file${r.blocked.length === 1 ? "" : "s"} in this pack can't be downloaded automatically (the author only allows downloads on CurseForge).`, "info", { label: "Open first", run: () => r.blocked[0].page_url && openUrl(r.blocked[0].page_url) });
+        app.toast(`${it.title} is ready to play!`, "success", r.instance ? { label: "Play", run: () => app.launch(r.instance!) } : undefined);
         app.refreshInstances();
         return;
       }

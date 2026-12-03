@@ -123,8 +123,8 @@
     <div class="empty">
       <div class="big">🧍</div>
       <h2>Add a Minecraft account first</h2>
-      <p>Sign in with Microsoft in Prism, then come back here.</p>
-      <button class="btn primary" onclick={() => api.openPrism().catch((e) => app.error(e))}><Icon name="plus" size={16} /> Add Microsoft account</button>
+      <p>Sign in with the Microsoft account that owns Minecraft.</p>
+      <button class="btn primary" onclick={() => app.addAccount()}><Icon name="plus" size={16} /> Add Microsoft account</button>
     </div>
   {:else}
     {#if app.accounts.length > 1}

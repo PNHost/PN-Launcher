@@ -1,7 +1,6 @@
 <script lang="ts">
   import { fly } from "svelte/transition";
   import { app } from "../lib/app.svelte";
-  import { api } from "../lib/bridge";
   import { avatar } from "../lib/pn";
   import Icon from "./Icon.svelte";
 
@@ -10,11 +9,7 @@
 
   function addAccount() {
     open = false;
-    api.openPrism().catch((e) => app.error(e));
-    app.toast("In Prism: Accounts → Manage Accounts → Add Microsoft. Come back here when you're done.", "info", {
-      label: "Refresh",
-      run: () => app.refreshAccounts(),
-    });
+    app.addAccount();
   }
 </script>
 

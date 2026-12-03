@@ -89,14 +89,25 @@ pub fn locate(app: &AppHandle) -> Option<PrismBin> {
 fn ensure_prism_config(root: &Path) -> Result<()> {
     std::fs::create_dir_all(root.join("instances"))?;
     let cfg = root.join("prismlauncher.cfg");
-    if !cfg.exists() {
-        std::fs::write(
-            &cfg,
-            "[General]\nConfigVersion=1.2\nLanguage=en_US\nApplicationTheme=dark\nIconTheme=pe_colored\n\
-             ShowConsole=false\nAutoCloseConsole=true\nShowConsoleOnError=true\n\
-             AutomaticJavaDownload=true\nAutomaticJavaSwitch=true\nUserAskedAboutAutomaticJavaDownload=true\n\
-             MenuBarInsteadOfToolBar=false\nStatusBarVisible=true\n",
-        )?;
+    let have = crate::ini::read(&cfg);
+    let mut set: Vec<(&str, Option<String>)> = Vec::new();
+    // First-run defaults (never overwrite the user's choices)…
+    for (k, v) in [
+        ("ConfigVersion", "1.2"), ("Language", "en_US"), ("ApplicationTheme", "dark"), ("IconTheme", "pe_colored"),
+        ("AutomaticJavaDownload", "true"), ("AutomaticJavaSwitch", "true"), ("UserAskedAboutAutomaticJavaDownload", "true"),
+    ] {
+        if !have.contains_key(k) {
+            set.push((k, Some(v.into())));
+        }
+    }
+    // …but always keep Prism's own windows out of the way: PN Launcher has its own console.
+    for (k, v) in [("ShowConsole", "false"), ("ShowConsoleOnError", "false"), ("AutoCloseConsole", "true")] {
+        if have.get(k).map(String::as_str) != Some(v) {
+            set.push((k, Some(v.into())));
+        }
+    }
+    if !set.is_empty() {
+        crate::ini::set(&cfg, &set)?;
     }
     Ok(())
 }
@@ -138,6 +149,8 @@ pub struct Instance {
     pub last_launch: Option<i64>,
     pub total_played: Option<i64>,
     pub path: String,
+    /// Custom image file for the instance (Prism icon), if any.
+    pub icon_path: Option<String>,
 }
 
 pub const LOADERS: [(&str, &str); 4] = [
@@ -186,7 +199,15 @@ pub fn game_dir(inst: &Path) -> PathBuf {
     }
 }
 
-fn read_instance(dir: &Path) -> Option<Instance> {
+/// Prism keeps instance icons in `<data>/icons/<iconKey>.<ext>`.
+pub fn icon_file(key: &str) -> Option<PathBuf> {
+    if key.is_empty() || key == "default" || !valid_id(key) {
+        return None;
+    }
+    ["png", "jpg", "jpeg", "gif", "webp"].iter().map(|e| prism_root().join("icons").join(format!("{key}.{e}"))).find(|p| p.is_file())
+}
+
+pub fn read_instance(dir: &Path) -> Option<Instance> {
     let cfg = parse_cfg(&std::fs::read_to_string(dir.join("instance.cfg")).ok()?);
     let id = dir.file_name()?.to_string_lossy().to_string();
     let mut inst = Instance {
@@ -199,6 +220,7 @@ fn read_instance(dir: &Path) -> Option<Instance> {
         last_launch: cfg.get("lastLaunchTime").and_then(|v| v.parse().ok()),
         total_played: cfg.get("totalTimePlayed").and_then(|v| v.parse().ok()),
         path: dir.to_string_lossy().to_string(),
+        icon_path: cfg.get("iconKey").and_then(|k| icon_file(k)).map(|p| p.to_string_lossy().to_string()),
     };
     if let Ok(pack) = std::fs::read_to_string(dir.join("mmc-pack.json")) {
         if let Ok(v) = serde_json::from_str::<Value>(&pack) {
@@ -479,7 +501,17 @@ pub fn start_monitor(app: AppHandle) {
             };
             for (id, running) in changes {
                 let state = if running { "running" } else { "stopped" };
-                let _ = app.emit("game-state", GameEvent { id, state: state.into(), detail: None });
+                // A crash report written in the last two minutes means the game crashed.
+                let detail = if running {
+                    None
+                } else {
+                    let since = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as i64 - 120_000)
+                        .unwrap_or(0);
+                    crate::game::crash_since(&id, since).map(|f| format!("crash:{f}"))
+                };
+                let _ = app.emit("game-state", GameEvent { id, state: state.into(), detail });
             }
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
@@ -580,6 +612,10 @@ pub async fn launch_instance(
         tokio::time::sleep(std::time::Duration::from_millis(800)).await; // let Prism notice the exit
     }
 
+    let cfg = instance_dir(&id)?.join("instance.cfg");
+    if crate::ini::read(&cfg).get("OverrideConsole").map(String::as_str) == Some("true") {
+        crate::ini::set(&cfg, &[("OverrideConsole", Some("false".into()))])?;
+    }
     let mut child = command(&app, &args)?.spawn()?;
     let _ = app.emit("game-state", GameEvent { id: id.clone(), state: "launching".into(), detail: None });
     let app2 = app.clone();
@@ -604,12 +640,6 @@ pub async fn open_prism(app: AppHandle, instance: Option<String>) -> Result<()> 
         _ => vec![],
     };
     command(&app, &args)?.spawn()?;
-    Ok(())
-}
-
-/// Hands a modpack/instance archive to Prism's importer (CurseForge, Prism/MultiMC, ATLauncher...).
-pub fn import_with_prism(app: &AppHandle, path: &Path) -> Result<()> {
-    command(app, &["-I".to_string(), path.to_string_lossy().to_string()])?.spawn()?;
     Ok(())
 }
 

@@ -15,6 +15,7 @@
   import Settings from "./pages/Settings.svelte";
   import Skins from "./pages/Skins.svelte";
   import Modal from "./components/Modal.svelte";
+  import MsaLogin from "./components/MsaLogin.svelte";
 
   app.boot();
 
@@ -46,6 +47,8 @@
   {/if}
 </div>
 <Toasts />
+
+{#if app.showMsa}<MsaLogin onclose={() => (app.showMsa = false)} />{/if}
 
 {#if app.confirm}
   {@const c = app.confirm}

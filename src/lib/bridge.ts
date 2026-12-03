@@ -2,6 +2,7 @@
 // so the UI can be developed and demoed without building the native app.
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { mockInvoke, mockListen } from "./mock";
+import { convertFileSrc } from "@tauri-apps/api/core";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -15,6 +16,12 @@ export async function on<T>(event: string, cb: (payload: T) => void): Promise<Un
   if (!inTauri) return mockListen(event, cb);
   const { listen } = await import("@tauri-apps/api/event");
   return listen<T>(event, (e) => cb(e.payload));
+}
+
+/** URL for a local file inside the launcher's data folder (instance pictures, screenshots…). */
+export function fileUrl(path: string | null | undefined): string | null {
+  if (!path || !inTauri) return null;
+  return convertFileSrc(path);
 }
 
 export async function openUrl(url: string) {
@@ -56,6 +63,7 @@ export interface Instance {
   last_launch?: number;
   total_played?: number;
   path: string;
+  icon_path?: string | null;
 }
 
 export interface McVersion {
@@ -87,6 +95,16 @@ export interface ContentFile {
     locked?: boolean;
   } | null;
 }
+
+export interface LogEntry { name: string; kind: "log" | "crash"; size: number; modified: number }
+export interface World { folder: string; modified: number; size: number; icon: string | null }
+export interface Screenshot { name: string; path: string; modified: number }
+export interface InstanceSettings {
+  override_memory: boolean; min_mem: number; max_mem: number;
+  override_java_args: boolean; jvm_args: string;
+  override_window: boolean; width: number; height: number; maximized: boolean;
+}
+export interface GlobalSettings { min_mem: number; max_mem: number; jvm_args: string; width: number; height: number; maximized: boolean; system_mem: number }
 
 export interface PrismInfo {
   found: boolean;
@@ -169,7 +187,29 @@ export const api = {
   installContent: (instance: string, kind: string, url: string, name: string, meta: unknown = null) =>
     call<string>("install_content", { instance, kind, url, name, meta }),
   installModpack: (url: string, name: string) =>
-    call<{ instance: Instance | null; handed_to_prism: boolean }>("install_modpack", { url, name }),
+    call<{ instance: Instance | null; handed_to_prism: boolean; blocked: { project_id: number; file_id: number; page_url?: string }[] }>("install_modpack", { url, name }),
+
+  gameLog: (id: string, offset: number) => call<{ text: string; offset: number; reset: boolean }>("game_log", { id, offset }),
+  listLogs: (id: string) => call<LogEntry[]>("list_logs", { id }),
+  readLog: (id: string, kind: string, name: string) => call<string>("read_log", { id, kind, name }),
+  openGameFolder: (id: string, sub = "") => call<void>("open_game_folder", { id, sub }),
+  worlds: (id: string) => call<World[]>("list_worlds", { id }),
+  screenshots: (id: string) => call<Screenshot[]>("list_screenshots", { id }),
+  deleteScreenshot: (id: string, name: string) => call<void>("delete_screenshot", { id, name }),
+  setInstanceIcon: (id: string, image: Uint8Array) => call<string>("set_instance_icon", { id, image: Array.from(image) }),
+  clearInstanceIcon: (id: string) => call<void>("clear_instance_icon", { id }),
+  globalSettings: () => call<GlobalSettings>("get_global_settings"),
+  saveGlobalSettings: (s: GlobalSettings) => call<void>("save_global_settings", { s }),
+  instanceSettings: (id: string) => call<InstanceSettings>("get_instance_settings", { id }),
+  saveInstanceSettings: (id: string, s: InstanceSettings) => call<void>("save_instance_settings", { id, s }),
+  changeVersion: (id: string, mcVersion: string, loader: string | null, loaderVersion: string | null) =>
+    call<void>("change_instance_version", { id, mcVersion, loader, loaderVersion }),
+
+  msaStart: () => call<{ user_code: string; verification_uri: string; expires_in: number }>("msa_start"),
+  msaCancel: () => call<void>("msa_cancel"),
+  msaRemove: (uuid: string) => call<void>("msa_remove", { uuid }),
+  msaSetDefault: (uuid: string) => call<void>("msa_set_default", { uuid }),
+  msaRefresh: (uuid: string) => call<void>("msa_refresh", { uuid }),
 
   panelStatus: () => call<PanelStatus>("panel_status"),
   panelConnect: () => call<PanelStatus["account"]>("panel_connect"),

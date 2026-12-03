@@ -24,7 +24,17 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' https: data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost https://planetnation.org https://*.planetnation.org https://api.modrinth.com; frame-src https://planetnation.org; font-src 'self' data:"
+      "csp": "default-src 'self'; img-src 'self' https: data: blob: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost https://planetnation.org https://*.planetnation.org https://api.modrinth.com; frame-src https://planetnation.org; font-src 'self' data:",
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$DATA/PNLauncher/prism/icons/**",
+          "$DATA/PNLauncher/prism/instances/*/minecraft/screenshots/**",
+          "$DATA/PNLauncher/prism/instances/*/minecraft/saves/*/icon.png",
+          "$DATA/PNLauncher/prism/instances/*/.minecraft/screenshots/**",
+          "$DATA/PNLauncher/prism/instances/*/.minecraft/saves/*/icon.png"
+        ]
+      }
     }
   },
   "bundle": {

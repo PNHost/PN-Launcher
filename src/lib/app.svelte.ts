@@ -39,11 +39,15 @@ class AppState {
   downloads = $state<Record<string, DownloadProgress>>({});
   /** Per-instance game state; absent = not running. */
   games = $state<Record<string, GameState>>({});
-  /** Minecraft accounts from Prism and the one chosen for playing. */
+  /** Minecraft accounts and the one chosen for playing. */
   accounts = $state<McAccount[]>([]);
   accountName = $state<string | null>(store.get("pn.account"));
   /** Instance preselected when jumping from an instance to Browse. */
   targetInstance = $state<string | null>(null);
+  /** Microsoft sign-in dialog open. */
+  showMsa = $state(false);
+  /** Jump straight to an instance page (e.g. to show a crash report). */
+  openInstance = $state<{ id: string; tab: "content" | "console" | "worlds" | "screenshots" | "settings"; crash?: string | null } | null>(null);
   browseKind = $state<"modpacks" | "mods" | "shaders" | "resourcepacks">("modpacks");
 
   private nextId = 1;
@@ -94,6 +98,10 @@ class AppState {
     }
   }
 
+  addAccount() {
+    this.showMsa = true;
+  }
+
   selectAccount(name: string) {
     this.accountName = name;
     store.set("pn.account", name);
@@ -131,6 +139,16 @@ class AppState {
       } else if (g.state === "stopped") {
         this.setGame(g.id, null);
         this.refreshInstances();
+        if (g.detail?.startsWith("crash:")) {
+          const crash = g.detail.slice(6);
+          this.toast(`${this.nameOf(g.id)} crashed.`, "error", {
+            label: "View crash report",
+            run: () => {
+              this.openInstance = { id: g.id, tab: "console", crash };
+              this.go("instances");
+            },
+          });
+        }
       }
     });
     try {
@@ -173,7 +191,7 @@ class AppState {
     try {
       await api.launch(inst.id, { server, profile, restart });
       if (this.games[inst.id] !== "running") this.setGame(inst.id, "launching");
-      // If the game never shows up (e.g. sign-in needed in Prism), fall back to "Play".
+      // If the game never shows up (e.g. a sign-in problem), fall back to "Play".
       this.launchTimers[inst.id] = setTimeout(() => {
         if (this.games[inst.id] === "launching") delete this.games[inst.id];
       }, 4 * 60_000);

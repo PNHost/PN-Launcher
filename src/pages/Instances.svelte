@@ -13,6 +13,25 @@
   let creating = $state(false);
   let query = $state("");
   let selected = $state<Instance | null>(null);
+  let initialTab = $state<"content" | "console" | "worlds" | "screenshots" | "settings">("content");
+  let openCrash = $state<string | null>(null);
+  import InstanceIcon from "../components/InstanceIcon.svelte";
+
+  $effect(() => {
+    const o = app.openInstance;
+    const inst = o && app.instances.find((i) => i.id === o.id);
+    if (o && inst) {
+      initialTab = o.tab;
+      openCrash = o.crash ?? null;
+      selected = inst;
+      app.openInstance = null;
+    }
+  });
+  function openView(inst: Instance) {
+    initialTab = "content";
+    openCrash = null;
+    selected = inst;
+  }
   let confirmDelete = $state<Instance | null>(null);
   let renaming = $state<{ inst: Instance; name: string } | null>(null);
   let menu = $state<string | null>(null);
@@ -53,7 +72,7 @@
 <svelte:window onclick={() => (menu = null)} />
 
 {#if selected}
-  {#key selected.id}<InstanceView inst={selected} onback={() => (selected = null)} />{/key}
+  {#key selected.id + initialTab + (openCrash ?? "")}<InstanceView inst={selected} {initialTab} {openCrash} onback={() => (selected = null)} />{/key}
 {:else}
 <div class="layout">
   <div class="page">
@@ -84,8 +103,8 @@
       <div class="grid inst-grid">
         {#each shown as inst, i (inst.id)}
           <div class="inst card hover" class:live={app.games[inst.id] === "running"} animate:flip={{ duration: 350 }} in:fly={{ y: 16, duration: 420, delay: Math.min(i, 10) * 40 }}>
-            <button class="cover" style="--h:{hue(inst.name)}" onclick={() => (selected = inst)} aria-label="Details for {inst.name}">
-              <span class="letter">{inst.name[0]?.toUpperCase()}</span>
+            <button class="cover" style="--h:{hue(inst.name)}" onclick={() => openView(inst)} aria-label="Details for {inst.name}">
+              <InstanceIcon {inst} cover />
               {#if inst.loader}<span class="chip loader">{LOADER_LABEL[inst.loader]}</span>{/if}
             </button>
             <div class="info">
@@ -95,9 +114,8 @@
                   <button class="btn ghost sm icon" aria-label="More" onclick={(e) => { e.stopPropagation(); menu = menu === inst.id ? null : inst.id; }}><Icon name="more" size={16} /></button>
                   {#if menu === inst.id}
                     <div class="menu" transition:fly={{ y: -6, duration: 160 }}>
-                      <button onclick={() => (selected = inst)}><Icon name="layers" size={15} /> Mods & content</button>
+                      <button onclick={() => openView(inst)}><Icon name="layers" size={15} /> Mods & content</button>
                       <button onclick={() => api.openInstanceFolder(inst.id).catch((e) => app.error(e))}><Icon name="folder" size={15} /> Open folder</button>
-                      <button onclick={() => api.openPrism(inst.id).catch((e) => app.error(e))}><Icon name="settings" size={15} /> Advanced (Prism)</button>
                       <button onclick={() => (renaming = { inst, name: inst.name })}><Icon name="file" size={15} /> Rename</button>
                       <button class="red" onclick={() => (confirmDelete = inst)}><Icon name="trash" size={15} /> Delete</button>
                     </div>
@@ -151,8 +169,6 @@
   .inst { overflow: visible; }
   .cover { position: relative; width: 100%; height: 110px; border: 0; border-radius: var(--radius) var(--radius) 0 0; cursor: pointer; display: grid; place-items: center; overflow: hidden; background: radial-gradient(circle at 30% 20%, hsl(var(--h) 70% 50% / 0.9), transparent 60%), linear-gradient(135deg, hsl(var(--h) 55% 30%), hsl(calc(var(--h) + 60) 55% 18%)); }
   .cover::after { content: ""; position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.06) 1px, transparent 1px); background-size: 16px 16px; opacity: 0.6; }
-  .letter { font-size: 42px; font-weight: 900; color: rgba(255, 255, 255, 0.9); text-shadow: 0 6px 20px rgba(0, 0, 0, 0.4); transition: transform 0.4s var(--ease); z-index: 1; }
-  .inst:hover .letter { transform: scale(1.15) rotate(-6deg); }
   .loader { position: absolute; top: 10px; left: 10px; z-index: 1; background: rgba(0, 0, 0, 0.45); border-color: rgba(255, 255, 255, 0.15); color: white; backdrop-filter: blur(8px); }
   .info { padding: 12px 14px 14px; display: grid; gap: 4px; }
   .small { font-size: 12px; }

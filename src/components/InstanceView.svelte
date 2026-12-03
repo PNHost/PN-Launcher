@@ -1,6 +1,7 @@
 <script lang="ts">
   // One instance, Prism-style: its mods / resource packs / shaders with names and sources from the
   // Prism .index metadata, enable/disable, remove, update checks, and "Download" into this instance.
+  import { untrack } from "svelte";
   import { fly, slide } from "svelte/transition";
   import { flip } from "svelte/animate";
   import { app } from "../lib/app.svelte";
@@ -11,8 +12,77 @@
   import Icon from "./Icon.svelte";
   import PlayButton from "./PlayButton.svelte";
   import ContentBrowser from "./ContentBrowser.svelte";
+  import GameConsole from "./GameConsole.svelte";
+  import InstanceSettings from "./InstanceSettings.svelte";
+  import InstanceIcon from "./InstanceIcon.svelte";
+  import { fileUrl, type World, type Screenshot } from "../lib/bridge";
 
-  let { inst, onback }: { inst: Instance; onback: () => void } = $props();
+  let { inst, onback, initialTab = "content", openCrash = null }: {
+    inst: Instance;
+    onback: () => void;
+    initialTab?: "content" | "console" | "worlds" | "screenshots" | "settings";
+    openCrash?: string | null;
+  } = $props();
+
+  type Page = "content" | "console" | "worlds" | "screenshots" | "settings";
+  const PAGES: { id: Page; label: string; icon: string }[] = [
+    { id: "content", label: "Content", icon: "layers" },
+    { id: "console", label: "Console", icon: "terminal" },
+    { id: "worlds", label: "Worlds", icon: "globe" },
+    { id: "screenshots", label: "Screenshots", icon: "image" },
+    { id: "settings", label: "Settings", icon: "settings" },
+  ];
+  let page = $state<Page>(untrack(() => initialTab));
+  let worlds = $state<World[] | null>(null);
+  let shots = $state<Screenshot[] | null>(null);
+  let viewer = $state<Screenshot | null>(null);
+  let picInput = $state<HTMLInputElement>();
+
+  $effect(() => {
+    if (page === "worlds") api.worlds(inst.id).then((w) => (worlds = w)).catch(() => (worlds = []));
+    if (page === "screenshots") api.screenshots(inst.id).then((x) => (shots = x)).catch(() => (shots = []));
+  });
+
+  async function pickPicture(e: Event) {
+    const f = (e.target as HTMLInputElement).files?.[0];
+    (e.target as HTMLInputElement).value = "";
+    if (!f) return;
+    if (f.size > 8 * 1024 * 1024) return app.toast("Pick an image under 8 MB.", "error");
+    try {
+      await api.setInstanceIcon(inst.id, new Uint8Array(await f.arrayBuffer()));
+      await app.refreshInstances();
+      app.toast("Instance picture updated", "success");
+    } catch (err) {
+      app.error(err);
+    }
+  }
+  async function clearPicture() {
+    try {
+      await api.clearInstanceIcon(inst.id);
+      await app.refreshInstances();
+    } catch (err) {
+      app.error(err);
+    }
+  }
+  const live = $derived(app.instances.find((i) => i.id === inst.id) ?? inst);
+
+  async function deleteShot(s: Screenshot) {
+    app.confirm = {
+      title: "Delete screenshot?",
+      text: `${s.name} will be permanently deleted.`,
+      ok: "Delete",
+      danger: true,
+      run: async () => {
+        try {
+          await api.deleteScreenshot(inst.id, s.name);
+          shots = shots?.filter((x) => x !== s) ?? null;
+          if (viewer === s) viewer = null;
+        } catch (err) {
+          app.error(err);
+        }
+      },
+    };
+  }
 
   type Folder = "mods" | "resourcepacks" | "shaderpacks";
   const TABS: { id: Folder; label: string; kind: "mods" | "resourcepacks" | "shaders"; icon: string }[] = [
@@ -119,7 +189,11 @@
   <div class="head" style="--h:{hue(inst.name)}">
     <button class="btn ghost sm" onclick={onback}><Icon name="left" size={15} /> Instances</button>
     <div class="row" style="gap:16px;margin-top:10px">
-      <div class="badge">{inst.name[0]?.toUpperCase()}</div>
+      <div class="pic">
+        <InstanceIcon inst={live} size={72} radius={20} />
+        <button class="picbtn" aria-label="Change picture" title="Change picture" onclick={() => picInput?.click()}><Icon name="image" size={18} /></button>
+        <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" bind:this={picInput} onchange={pickPicture} hidden />
+      </div>
       <div style="flex:1;min-width:0">
         <h1 class="clamp-1">{inst.name}</h1>
         <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">
@@ -129,12 +203,53 @@
         </div>
       </div>
       <div class="row">
+        {#if live.icon_path}<button class="btn ghost sm" onclick={clearPicture}>Remove picture</button>{/if}
         <button class="btn" onclick={() => api.openInstanceFolder(inst.id).catch((e) => app.error(e))}><Icon name="folder" size={15} /> Folder</button>
         <PlayButton {inst} size="lg" />
       </div>
     </div>
   </div>
 
+  <div class="pages">
+    {#each PAGES as p}
+      <button class:on={page === p.id} onclick={() => (page = p.id)}><Icon name={p.icon} size={15} /> {p.label}</button>
+    {/each}
+  </div>
+
+  {#if page === "console"}
+    <GameConsole {inst} {openCrash} />
+  {:else if page === "settings"}
+    <InstanceSettings inst={live} onchanged={load} />
+  {:else if page === "worlds"}
+    <div class="row" style="margin-bottom:12px"><span class="dim small">{worlds?.length ?? 0} worlds</span><span class="spacer"></span><button class="btn sm" onclick={() => api.openGameFolder(inst.id, "saves").catch((e) => app.error(e))}><Icon name="folder" size={13} /> Saves folder</button></div>
+    <div class="wgrid">
+      {#if worlds === null}
+        {#each Array(4) as _}<div class="skeleton" style="height:84px"></div>{/each}
+      {:else}
+        {#each worlds as w (w.folder)}
+          <div class="world card">
+            {#if w.icon && fileUrl(w.icon)}<img class="pixel" src={fileUrl(w.icon)} alt="" />{:else}<div class="ph big"><Icon name="globe" size={22} /></div>{/if}
+            <div style="min-width:0;flex:1"><b class="clamp-1">{w.folder}</b><div class="dim small">Played {ago(w.modified)} · {bytes(w.size)}</div></div>
+          </div>
+        {:else}
+          <div class="empty" style="grid-column:1/-1"><div class="big">🌍</div><p>No worlds yet — create one in-game.</p></div>
+        {/each}
+      {/if}
+    </div>
+  {:else if page === "screenshots"}
+    <div class="row" style="margin-bottom:12px"><span class="dim small">{shots?.length ?? 0} screenshots · press F2 in-game</span><span class="spacer"></span><button class="btn sm" onclick={() => api.openGameFolder(inst.id, "screenshots").catch((e) => app.error(e))}><Icon name="folder" size={13} /> Folder</button></div>
+    <div class="sgrid">
+      {#if shots === null}
+        {#each Array(6) as _}<div class="skeleton" style="aspect-ratio:16/9"></div>{/each}
+      {:else}
+        {#each shots as sh (sh.name)}
+          <button class="shot" onclick={() => (viewer = sh)}>{#if fileUrl(sh.path)}<img src={fileUrl(sh.path)} alt={sh.name} loading="lazy" />{/if}<span>{ago(sh.modified)}</span></button>
+        {:else}
+          <div class="empty" style="grid-column:1/-1"><div class="big">📸</div><p>No screenshots yet.</p></div>
+        {/each}
+      {/if}
+    </div>
+  {:else}
   <div class="toolbar">
     <div class="seg">
       {#each TABS as t}<button class:on={tab === t.id} onclick={() => (tab = t.id)}>{t.label}</button>{/each}
@@ -197,7 +312,20 @@
       {/each}
     {/if}
   </div>
+  {/if}
 </div>
+
+{#if viewer}
+  {@const v = viewer}
+  <div class="lightbox" role="presentation" onclick={() => (viewer = null)} transition:fly={{ y: 10, duration: 200 }}>
+    {#if fileUrl(v.path)}<img src={fileUrl(v.path)} alt={v.name} />{/if}
+    <div class="lbbar" role="presentation" onclick={(e) => e.stopPropagation()}>
+      <span>{v.name}</span><span class="spacer"></span>
+      <button class="btn danger sm" onclick={() => deleteShot(v)}><Icon name="trash" size={13} /> Delete</button>
+      <button class="btn sm" onclick={() => (viewer = null)}>Close</button>
+    </div>
+  </div>
+{/if}
 
 {#if browsing}
   <ContentBrowser {inst} kind={current.kind} installed={files ?? []} onclose={() => (browsing = false)} ondone={load} />
@@ -205,6 +333,25 @@
 
 <style>
   .head { padding: 18px 22px 20px; border-radius: 20px; margin-bottom: 18px; background: radial-gradient(500px 200px at 90% 0%, hsl(var(--h) 70% 45% / 0.35), transparent 70%), var(--surface); border: 1px solid var(--border); }
+  .pic { position: relative; flex: none; }
+  .picbtn { position: absolute; inset: 0; display: grid; place-items: center; border: 0; border-radius: 20px; background: rgba(0, 0, 0, 0.5); color: white; opacity: 0; cursor: pointer; transition: opacity 0.2s; }
+  .pic:hover .picbtn, .picbtn:focus-visible { opacity: 1; }
+  .pages { display: flex; gap: 4px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+  .pages button { display: inline-flex; align-items: center; gap: 7px; height: 40px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-2); font: 650 13.5px var(--font); cursor: pointer; transition: color 0.2s, border-color 0.2s; margin-bottom: -1px; }
+  .pages button:hover { color: var(--text); }
+  .pages button.on { color: white; border-bottom-color: var(--accent); }
+  .wgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .world { display: flex; align-items: center; gap: 12px; padding: 12px; }
+  .world img, .ph.big { width: 56px; height: 56px; border-radius: 8px; flex: none; }
+  .sgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .shot { position: relative; aspect-ratio: 16/9; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: rgba(0, 0, 0, 0.3); cursor: zoom-in; }
+  .shot img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.4s var(--ease); }
+  .shot:hover img { transform: scale(1.05); }
+  .shot span { position: absolute; left: 8px; bottom: 6px; font-size: 11px; color: white; text-shadow: 0 1px 4px black; }
+  .lightbox { position: fixed; inset: 0; z-index: 95; display: grid; place-items: center; padding: 40px 40px 80px; background: rgba(3, 5, 12, 0.88); cursor: zoom-out; }
+  .lightbox img { max-width: 100%; max-height: 100%; border-radius: 12px; box-shadow: var(--shadow); }
+  .lbbar { position: fixed; left: 40px; right: 40px; bottom: 20px; display: flex; align-items: center; gap: 10px; cursor: default; }
+  .empty .big { font-size: 40px; }
   .badge { width: 64px; height: 64px; border-radius: 18px; display: grid; place-items: center; font-size: 30px; font-weight: 900; background: linear-gradient(135deg, hsl(var(--h) 60% 40%), hsl(calc(var(--h) + 60) 60% 25%)); box-shadow: 0 10px 30px hsl(var(--h) 60% 30% / 0.5); flex: none; }
   .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
   .search { position: relative; width: 200px; }

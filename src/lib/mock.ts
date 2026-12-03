@@ -73,6 +73,51 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
       running.delete(args.id);
       setTimeout(() => emitMock("game-state", { id: args.id, state: "stopped" }), 600);
       return null;
+    case "game_log": {
+      const log = [
+        "[18:32:01] [main/INFO]: Loading Minecraft 1.21.4 with Fabric Loader 0.16.9",
+        "[18:32:02] [main/INFO]: Loading 4 mods:",
+        "[18:32:03] [Render thread/INFO]: Backend library: LWJGL version 3.3.3",
+        "[18:32:04] [Render thread/WARN]: Missing sound for event: minecraft:item.goat_horn.play",
+        "[18:32:06] [Render thread/INFO]: Reloading ResourceManager: vanilla, fabric",
+        "[18:32:09] [Server thread/INFO]: Preparing spawn area: 84%",
+        "[18:32:10] [Render thread/ERROR]: Failed to load texture minecraft:textures/entity/example.png",
+        "[18:32:12] [Render thread/INFO]: Connecting to mc.hypixel.net, 25565",
+      ].join("\n") + "\n";
+      return args.offset > 0 ? { text: "", offset: args.offset, reset: false } : { text: log, offset: log.length, reset: false };
+    }
+    case "list_logs":
+      return [
+        { name: "crash-2026-12-02_18.40.11-client.txt", kind: "crash", size: 18200, modified: Date.now() - 3600e3 },
+        { name: "latest.log", kind: "log", size: 84000, modified: Date.now() },
+        { name: "2026-12-01-1.log.gz", kind: "log", size: 12000, modified: Date.now() - 86400e3 },
+      ];
+    case "read_log":
+      return args.kind === "crash" ? "---- Minecraft Crash Report ----\n// Uh... Did I do that?\n\nDescription: Unexpected error\n\njava.lang.NullPointerException: example\n\tat net.minecraft.client.Example.tick(Example.java:42)" : "[old log]";
+    case "list_worlds":
+      return [{ folder: "New World", modified: Date.now() - 7200e3, size: 48e6, icon: null }, { folder: "Skyblock", modified: Date.now() - 86400e3 * 3, size: 12e6, icon: null }];
+    case "list_screenshots":
+      return [];
+    case "get_global_settings":
+      return { min_mem: 512, max_mem: 4096, jvm_args: "", width: 854, height: 480, maximized: false, system_mem: 65536 };
+    case "get_instance_settings":
+      return { override_memory: false, min_mem: 512, max_mem: 4096, override_java_args: false, jvm_args: "", override_window: false, width: 854, height: 480, maximized: false };
+    case "msa_start":
+      setTimeout(() => emitMock("msa-progress", { stage: "xbox", message: "" }), 3000);
+      setTimeout(() => emitMock("msa-progress", { stage: "minecraft", message: "" }), 4200);
+      return { user_code: "C4CBNK6B", verification_uri: "https://www.microsoft.com/link", expires_in: 900 };
+    case "msa_cancel":
+    case "msa_remove":
+    case "msa_set_default":
+    case "msa_refresh":
+    case "save_global_settings":
+    case "save_instance_settings":
+    case "change_instance_version":
+    case "set_instance_icon":
+    case "clear_instance_icon":
+    case "delete_screenshot":
+    case "open_game_folder":
+      return null;
     case "cf_request":
       throw new Error("CurseForge isn't available yet — the Planet Nation relay isn't installed.");
     case "mc_versions":

@@ -3,6 +3,7 @@
   import { app } from "../lib/app.svelte";
   import { LOADER_LABEL } from "../lib/format";
   import Modal from "./Modal.svelte";
+  import InstanceIcon from "./InstanceIcon.svelte";
   import Icon from "./Icon.svelte";
   import CreateInstance from "./CreateInstance.svelte";
 
@@ -35,7 +36,7 @@
       {#each sorted as i (i.id)}
         {@const ok = compatible(i)}
         <button class="opt" class:warn={!ok} onclick={() => onpick(i)}>
-          <div class="ib">{(i.name[0] ?? "?").toUpperCase()}</div>
+          <InstanceIcon inst={i} size={38} />
           <div class="meta">
             <div class="clamp-1" style="font-weight:650">{i.name}</div>
             <div class="dim">{i.mc_version ?? "?"} · {i.loader ? LOADER_LABEL[i.loader] : "Vanilla"}</div>
@@ -60,5 +61,4 @@
   .opt.warn { opacity: 0.75; }
   .meta { flex: 1; min-width: 0; }
   .meta .dim { font-size: 12px; margin-top: 2px; }
-  .ib { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; background: linear-gradient(135deg, #2a3a6e, #3b2a6e); flex: none; }
 </style>
