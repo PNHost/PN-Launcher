@@ -339,7 +339,7 @@
     loaders={compatLoaders}
     createPreset={{ version: compatVersions[0], loader: compatLoaders[0] }}
     onclose={() => (picking = null)}
-    onpick={(inst) => { picking = null; install(p, inst); }}
+    onpick={(inst) => { const item = p; picking = null; install(item, inst); }}
   />
 {/if}
 

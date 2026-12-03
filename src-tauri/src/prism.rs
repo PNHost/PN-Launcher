@@ -514,6 +514,22 @@ pub async fn stop_instance(id: String) -> Result<()> {
     if !kill_pid(pid) {
         return Err(AppError::msg("Couldn't stop the game. Close it from its window instead."));
     }
+    // Give the game a moment to save and close; force it if it hangs (like Prism's "Kill").
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..16 {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            if !scan_running().contains_key(&id) {
+                return;
+            }
+        }
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+        let pid = Pid::from_u32(pid);
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
+        if let Some(p) = sys.process(pid) {
+            p.kill();
+        }
+    });
     Ok(())
 }
 
@@ -681,4 +697,31 @@ pub async fn loader_versions(state: State<'_, AppState>, loader: String, mc_vers
         })
         .map(|v| json!({"version": v["version"], "recommended": v["recommended"].as_bool().unwrap_or(false), "released": v["releaseTime"]}))
         .collect())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// Spawns a fake "java" whose command line points into an instance folder (like Prism does),
+    /// then checks we detect it and can stop it.
+    #[test]
+    fn detects_and_stops_a_running_game() {
+        let home = std::env::temp_dir().join(format!("pn-run-test-{}", std::process::id()));
+        std::env::set_var("PN_LAUNCHER_HOME", &home);
+        let natives = prism_root().join("instances").join("Test-1").join("natives");
+        let mut child = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(format!("exec -a java python3 -c 'import time; time.sleep(60)' -Djava.library.path={}", natives.display()))
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let found = scan_running();
+        assert_eq!(found.get("Test-1"), Some(&child.id()), "found: {found:?}");
+        assert!(kill_pid(child.id()), "kill_pid returned false");
+        let status = child.wait().unwrap();
+        assert!(!status.success());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!scan_running().contains_key("Test-1"));
+    }
 }

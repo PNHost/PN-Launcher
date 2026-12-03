@@ -60,9 +60,42 @@
     } catch {}
   }
 
-  const compatible = $derived(
-    joining ? app.instances.filter((i) => i.mc_version && (joining!.versions?.length ? joining!.versions.includes(i.mc_version) : true)) : [],
+  // ---- which of the user's instances can join this server ----
+  const num = (v: string) => (/^\d+(\.\d+)*$/.test(v) ? v.split(".").map(Number) : null);
+  function cmp(a: number[], b: number[]) {
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const d = (a[i] ?? 0) - (b[i] ?? 0);
+      if (d) return d;
+    }
+    return 0;
+  }
+  type Fit = "compatible" | "likely" | "maybe";
+  function fit(inst: Instance, srv: Server): Fit {
+    const vs = srv.versions ?? [];
+    const v = inst.mc_version ?? "";
+    if (!vs.length || vs.includes(v)) return "compatible";
+    const nv = num(v);
+    const nums = vs.map(num).filter((x): x is number[] => !!x).sort(cmp);
+    if (!nv || !nums.length) return "maybe";
+    const lo = nums[0], hi = nums[nums.length - 1];
+    if (cmp(nv, lo) >= 0 && cmp(nv, hi) <= 0) return "compatible";
+    // Multi-version networks (ViaVersion) usually accept clients newer than their listing.
+    if (nums.length >= 3 && cmp(nv, hi) > 0) return "likely";
+    return "maybe";
+  }
+  const FIT_RANK: Record<Fit, number> = { compatible: 0, likely: 1, maybe: 2 };
+  const ranked = $derived(
+    joining
+      ? app.instances
+          .map((i) => ({ inst: i, fit: fit(i, joining!) }))
+          .sort((a, b) => FIT_RANK[a.fit] - FIT_RANK[b.fit] || (b.inst.last_launch ?? 0) - (a.inst.last_launch ?? 0))
+      : [],
   );
+  const best = $derived(ranked.find((r) => r.fit !== "maybe")?.inst ?? null);
+  /** Servers that need a modpack: modded software or a modded/modpack mode or tag. */
+  const modded = (srv: Server) =>
+    /forge|fabric|quilt|mohist|arclight|magma|catserver|sponge/i.test(srv.software ?? "") ||
+    [...(srv.game_modes ?? []), ...(srv.tags ?? [])].some((t) => /mod(ded|pack)/i.test(t));
 
   function play(inst: Instance, s: Server) {
     joining = null;
@@ -195,7 +228,7 @@
         <div class="motd">{@html motd(s.motd || "")}</div>
         <div class="tags" style="margin-top:8px">
           <span class="chip mono">{joinAddress(s)}</span>
-          {#each s.versions ?? [] as v}<span class="chip">{v}</span>{/each}
+          {#if (s.versions?.length ?? 0) > 4}<span class="chip">{s.versions![s.versions!.length - 1]} – {s.versions![0]}</span>{:else}{#each s.versions ?? [] as v}<span class="chip">{v}</span>{/each}{/if}
         </div>
       </div>
       <div class="col" style="gap:6px">
@@ -204,46 +237,67 @@
       </div>
     </div>
 
-    <h3 style="margin:20px 0 10px">Play with one of your instances</h3>
+    {#if best}
+      <button class="joinbest" onclick={() => play(best!, s)}>
+        <Icon name="play" size={18} fill />
+        <div style="flex:1;text-align:left">
+          <div style="font-weight:750">Join with {best.name}</div>
+          <div style="font-size:12px;opacity:0.85">Minecraft {best.mc_version}{best.loader ? ` · ${LOADER_LABEL[best.loader]}` : ""}</div>
+        </div>
+        <span class="chip">{joinAddress(s)}</span>
+      </button>
+    {/if}
+
+    {#if modded(s)}
+      <div class="modnote"><Icon name="layers" size={15} /> This server looks modded — you'll probably need its modpack (below).</div>
+    {/if}
+
+    <h3 style="margin:18px 0 10px">{best ? "Or choose an instance" : "Choose an instance"}</h3>
     <div class="col" style="gap:8px">
-      {#each compatible as inst (inst.id)}
-        <button class="opt" onclick={() => play(inst, s)}>
-          <div class="ib">{inst.name[0]?.toUpperCase()}</div>
+      {#each ranked as r (r.inst.id)}
+        <button class="opt" class:warn={r.fit === "maybe"} onclick={() => play(r.inst, s)}>
+          <div class="ib">{r.inst.name[0]?.toUpperCase()}</div>
           <div style="flex:1;min-width:0">
-            <div class="clamp-1" style="font-weight:650">{inst.name}</div>
-            <div class="dim" style="font-size:12px">{inst.mc_version} · {inst.loader ? LOADER_LABEL[inst.loader] : "Vanilla"}</div>
+            <div class="clamp-1" style="font-weight:650">{r.inst.name}</div>
+            <div class="dim" style="font-size:12px">{r.inst.mc_version} · {r.inst.loader ? LOADER_LABEL[r.inst.loader] : "Vanilla"}</div>
           </div>
+          {#if r.fit === "compatible"}<span class="chip green">Compatible</span>{:else if r.fit === "likely"}<span class="chip accent" title="Newer than the versions this server lists — multi-version servers usually accept it">Likely works</span>{:else}<span class="chip amber">May not work</span>{/if}
+          {#if app.games[r.inst.id] === "running"}<span class="chip green"><span class="dot on"></span>Running</span>{/if}
           <span class="btn play sm"><Icon name="play" size={13} fill /> Join</span>
         </button>
       {:else}
-        <p class="dim">None of your instances match {s.versions?.join(", ") || "this server"} yet.</p>
+        <p class="dim">You don't have any instances yet.</p>
       {/each}
-      <button class="btn primary" onclick={() => { creatingFor = s; }}>
-        <Icon name="plus" size={16} /> Set up Minecraft {s.versions?.[0] ?? ""} and join
+      <button class="btn" onclick={() => { creatingFor = s; }}>
+        <Icon name="plus" size={16} /> New instance for Minecraft {s.versions?.[0] ?? ""}
       </button>
     </div>
 
-    <h3 style="margin:22px 0 6px">Modded server?</h3>
-    <p class="dim" style="margin-bottom:10px">Install a modpack from Planet Nation and join with it.</p>
-    {#if packs === null}
-      <button class="btn" onclick={() => findPacks(s)}><Icon name="search" size={15} /> Find modpacks for this server</button>
-    {:else}
-      <div class="col" style="gap:8px">
-        {#each packs as p (p.id)}
-          <div class="opt static">
-            <img src={p.icon_url || "/logo.png"} alt="" class="pimg" />
-            <div style="flex:1;min-width:0">
-              <div class="clamp-1" style="font-weight:650">{p.title}</div>
-              <div class="dim clamp-1" style="font-size:12px">{(p.loaders ?? []).map((l) => LOADER_LABEL[l] ?? l).join(", ")} · {(p.game_versions ?? []).slice(0, 3).join(", ")}</div>
+    {#if modded(s) || packs !== null}
+      <h3 style="margin:22px 0 6px">Modpacks</h3>
+      <p class="dim" style="margin-bottom:10px">Install a modpack from Planet Nation and join with it.</p>
+      {#if packs === null}
+        <button class="btn" onclick={() => findPacks(s)}><Icon name="search" size={15} /> Find modpacks for this server</button>
+      {:else}
+        <div class="col" style="gap:8px">
+          {#each packs as p (p.id)}
+            <div class="opt static">
+              <img src={p.icon_url || "/logo.png"} alt="" class="pimg" />
+              <div style="flex:1;min-width:0">
+                <div class="clamp-1" style="font-weight:650">{p.title}</div>
+                <div class="dim clamp-1" style="font-size:12px">{(p.loaders ?? []).map((l) => LOADER_LABEL[l] ?? l).join(", ")} · {(p.game_versions ?? []).slice(0, 3).join(", ")}</div>
+              </div>
+              <button class="btn primary sm" disabled={packBusy === p.id} onclick={() => installAndJoin(p, s)}>
+                {#if packBusy === p.id}<div class="spin" style="width:14px;height:14px"></div>{/if} Install & join
+              </button>
             </div>
-            <button class="btn primary sm" disabled={packBusy === p.id} onclick={() => installAndJoin(p, s)}>
-              {#if packBusy === p.id}<div class="spin" style="width:14px;height:14px"></div>{/if} Install & join
-            </button>
-          </div>
-        {:else}
-          <p class="dim">No matching modpacks found.</p>
-        {/each}
-      </div>
+          {:else}
+            <p class="dim">No matching modpacks found.</p>
+          {/each}
+        </div>
+      {/if}
+    {:else}
+      <button class="btn ghost sm" style="margin-top:14px" onclick={() => findPacks(s)}><Icon name="layers" size={14} /> This server needs a modpack</button>
     {/if}
 
     {#if s.description}
@@ -258,7 +312,7 @@
   <CreateInstance
     preset={{ name: s.name, version: s.versions?.[0] }}
     onclose={() => (creatingFor = null)}
-    oncreated={(inst) => { creatingFor = null; play(inst, s); }}
+    oncreated={(inst) => { const server = s; creatingFor = null; play(inst, server); }}
   />
 {/if}
 
@@ -285,5 +339,10 @@
   .opt:not(.static):hover { border-color: rgba(61, 220, 151, 0.5); background: rgba(61, 220, 151, 0.06); transform: translateX(3px); }
   .opt.static { cursor: default; }
   .ib { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; background: linear-gradient(135deg, #2a3a6e, #3b2a6e); flex: none; }
+  .joinbest { margin-top: 18px; width: 100%; display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 0; border-radius: 14px; cursor: pointer; color: #04140c; font: inherit; background: linear-gradient(135deg, var(--green), var(--green-2)); box-shadow: 0 8px 26px rgba(61, 220, 151, 0.35); transition: transform 0.2s var(--ease), filter 0.2s; }
+  .joinbest:hover { filter: brightness(1.07); transform: translateY(-1px); }
+  .joinbest .chip { background: rgba(0, 0, 0, 0.2); border-color: transparent; color: #04140c; font-family: var(--mono); }
+  .modnote { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 9px 12px; border-radius: 10px; font-size: 12.5px; background: rgba(245, 185, 66, 0.1); border: 1px solid rgba(245, 185, 66, 0.3); color: #fbd98e; }
+  .opt.warn { opacity: 0.8; }
   .pimg { width: 38px; height: 38px; border-radius: 10px; object-fit: cover; flex: none; }
 </style>

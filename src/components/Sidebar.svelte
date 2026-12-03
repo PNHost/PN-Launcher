@@ -2,6 +2,7 @@
   import { app, type Page } from "../lib/app.svelte";
   import Icon from "./Icon.svelte";
   import AccountSwitcher from "./AccountSwitcher.svelte";
+  import UserAvatar from "./UserAvatar.svelte";
 
   const items: { id: Page; label: string; icon: string }[] = [
     { id: "home", label: "Home", icon: "home" },
@@ -40,7 +41,7 @@
 
   <AccountSwitcher />
   <button class="me" class:on={app.page === "settings"} onclick={() => app.go("settings")}>
-    <div class="avatar">{name.slice(0, 1).toUpperCase()}</div>
+    <UserAvatar />
     <div class="who">
       <div class="clamp-1">{name}</div>
       <div class="dim">Planet Nation account</div>
@@ -69,5 +70,4 @@
   .me:hover, .me.on { background: var(--surface-2); border-color: var(--border-strong); color: var(--text); }
   .me .who { flex: 1; min-width: 0; color: var(--text); }
   .me .who .dim { font-size: 11px; font-weight: 500; }
-  .avatar { width: 34px; height: 34px; border-radius: 10px; background: var(--grad); display: grid; place-items: center; font-weight: 800; color: white; flex: none; }
 </style>

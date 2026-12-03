@@ -5,6 +5,7 @@
   import { api, openUrl, inTauri, type McAccount, type PrismInfo, type PanelStatus } from "../lib/bridge";
   import { avatar, PN } from "../lib/pn";
   import Icon from "../components/Icon.svelte";
+  import UserAvatar from "../components/UserAvatar.svelte";
 
   let prism = $state<PrismInfo | null>(null);
   let accounts = $state<McAccount[] | null>(null);
@@ -30,7 +31,7 @@
     <section class="glass box" in:fly={{ y: 16, duration: 400 }}>
       <div class="bh"><Icon name="user" size={18} /><h2>Planet Nation account</h2></div>
       <div class="row" style="gap:14px">
-        <div class="av">{(app.user?.preferred_username ?? "?")[0].toUpperCase()}</div>
+        <div class="av"><UserAvatar size={54} radius={16} /></div>
         <div style="flex:1;min-width:0">
           <h3>{app.user?.preferred_username}</h3>
           <div class="muted small">{app.user?.email ?? "No email on file"}
@@ -117,7 +118,7 @@
   .bh { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; color: #b9cbff; }
   .bh h2 { color: var(--text); font-size: 17px; }
   .small { font-size: 12.5px; }
-  .av { width: 54px; height: 54px; border-radius: 16px; background: var(--grad); display: grid; place-items: center; font-size: 24px; font-weight: 800; flex: none; box-shadow: 0 8px 24px rgba(91, 140, 255, 0.4); }
+  .av { border-radius: 16px; flex: none; box-shadow: 0 8px 24px rgba(91, 140, 255, 0.4); }
   .acc { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); }
   .acc img { border-radius: 8px; image-rendering: pixelated; }
   .path { word-break: break-all; color: var(--text-2); margin-top: 4px; user-select: text; }

@@ -29,6 +29,8 @@ pub struct PnUser {
     pub name: Option<String>,
     pub email: Option<String>,
     pub email_verified: Option<bool>,
+    /// Standard OIDC profile picture URL, if Planet Nation provides one.
+    pub picture: Option<String>,
 }
 
 pub struct PnSession {

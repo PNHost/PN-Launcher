@@ -43,6 +43,7 @@ export interface PnUser {
   name?: string;
   email?: string;
   email_verified?: boolean;
+  picture?: string | null;
 }
 
 export interface Instance {

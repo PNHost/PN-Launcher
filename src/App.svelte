@@ -53,7 +53,7 @@
     <p class="muted" style="line-height:1.6">{c.text}</p>
     {#snippet footer()}
       <button class="btn ghost" onclick={() => (app.confirm = null)}>Cancel</button>
-      <button class="btn {c.danger ? 'danger' : 'primary'}" onclick={() => { app.confirm = null; c.run(); }}>{c.ok}</button>
+      <button class="btn {c.danger ? 'danger' : 'primary'}" onclick={() => { const run = c.run; app.confirm = null; run(); }}>{c.ok}</button>
     {/snippet}
   </Modal>
 {/if}

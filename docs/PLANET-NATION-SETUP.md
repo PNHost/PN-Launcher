@@ -41,3 +41,7 @@ Requirements on the panel side, all part of the standard SSO setup:
 2. Click **Log in with Planet Nation**, sign in, and you land on Home.
 3. Go to **Hosting → Connect with Planet Nation**. Your servers appear without a second sign-in.
 4. In **Settings → Minecraft accounts → Add / manage accounts**, add a Microsoft account in Prism, then press **Play**.
+
+## 5. Profile pictures (optional)
+
+The launcher shows a user's Planet Nation profile picture if `/oauth/userinfo` returns the standard OIDC **`picture`** claim: an `https://` URL to a square image, returned with the `profile` scope. Planet Nation doesn't send one yet. Until it does, the launcher shows the user's Minecraft head instead. Adding it is a change on the Planet Nation website. Nothing in the launcher needs to change.

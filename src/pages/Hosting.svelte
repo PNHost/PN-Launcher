@@ -392,7 +392,7 @@
 {#if joinFor}
   {@const j = joinFor}
   <InstancePicker title="Play on {j.name}" subtitle="Choose the instance to join {addrOf(j)} with." onclose={() => (joinFor = null)}
-    onpick={(inst) => { joinFor = null; app.launch(inst, addrOf(j)); }} />
+    onpick={(inst) => { const addr = addrOf(j); joinFor = null; app.launch(inst, addr); }} />
 {/if}
 
 <style>
