@@ -114,6 +114,9 @@ export interface CompatIssue {
   message: string;
   needs?: string | null;
   other_file?: string | null;
+  mod_id?: string | null;
+  other_mod_id?: string | null;
+  range?: string | null;
 }
 export interface CompatReport { checked: number; mods: { file: string; id: string; name: string; version: string; loader: string }[]; issues: CompatIssue[] }
 

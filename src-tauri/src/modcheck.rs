@@ -192,7 +192,9 @@ fn read_entry<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Optio
 fn loose_json(b: &[u8]) -> Option<Value> {
     let s = String::from_utf8_lossy(b);
     serde_json::from_str(&s).ok().or_else(|| {
-        let cleaned: String = s.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        // Fabric reads these leniently: allow `//` comment lines and raw line breaks/tabs inside
+        // strings (joining lines with spaces is safe — whitespace between tokens is ignored).
+        let cleaned: String = s.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join(" ").replace('\t', " ");
         serde_json::from_str(&cleaned).ok()
     })
 }
@@ -345,6 +347,12 @@ pub struct Issue {
     pub needs: Option<String>,
     /// For duplicates / conflicts: the other jar involved.
     pub other_file: Option<String>,
+    /// Mod id the problem is about (the jar's own mod, or the one declaring the clash).
+    pub mod_id: Option<String>,
+    /// For breaks/conflicts: the other mod's id.
+    pub other_mod_id: Option<String>,
+    /// The version range involved ("0.9.x", "<=1.12.0" …).
+    pub range: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -419,6 +427,9 @@ pub async fn check_mods(id: String) -> Result<Report> {
                     file: file.clone(),
                     needs: None,
                     other_file: None,
+                    mod_id: None,
+                    other_mod_id: None,
+                    range: None,
                 });
             }
             jars.push((file, found));
@@ -463,6 +474,9 @@ pub async fn check_mods(id: String) -> Result<Report> {
                 },
                 needs: None,
                 other_file: None,
+                mod_id: None,
+                other_mod_id: None,
+                range: None,
             });
             continue;
         }
@@ -476,6 +490,9 @@ pub async fn check_mods(id: String) -> Result<Report> {
                 message: format!("{} is installed twice ({} and {}). Keep one.", top.name, other, file),
                 needs: None,
                 other_file: Some(other.clone()),
+                mod_id: Some(top.id.clone()),
+                other_mod_id: None,
+                range: None,
             });
         } else {
             seen_ids.insert(top.id.clone(), file.clone());
@@ -503,6 +520,9 @@ pub async fn check_mods(id: String) -> Result<Report> {
                             ),
                             needs: Some(dep.clone()),
                             other_file: None,
+                            mod_id: Some(m.id.clone()),
+                            other_mod_id: None,
+                            range: range.as_ref().filter(|r| !r.is_any()).map(|r| r.text()),
                         });
                     }
                     Some((have, _)) => {
@@ -522,6 +542,9 @@ pub async fn check_mods(id: String) -> Result<Report> {
                                     message: msg,
                                     needs: if dep == "minecraft" { None } else { Some(dep.clone()) },
                                     other_file: None,
+                                    mod_id: Some(m.id.clone()),
+                                    other_mod_id: None,
+                                    range: Some(r.text()),
                                 });
                             }
                         }
@@ -548,13 +571,24 @@ pub async fn check_mods(id: String) -> Result<Report> {
                                 kind,
                                 file: file.clone(),
                                 mod_name: top.name.clone(),
-                                message: if severity == "error" {
-                                    format!("{} doesn't work together with {}. Remove or disable one of them.", m.name, other_name)
-                                } else {
-                                    format!("{} may have problems with {}.", m.name, other_name)
+                                message: {
+                                    let rng = range.as_ref().filter(|r| !r.is_any()).map(|r| r.text());
+                                    let which = match &rng {
+                                        Some(r) => format!("{other_name} {}", r.replace("<=", "").replace('<', "older than ").trim()),
+                                        None => other_name.clone(),
+                                    };
+                                    let which = if rng.as_deref().map(|r| r.starts_with("<=")).unwrap_or(false) { format!("{which} or older") } else { which };
+                                    if severity == "error" {
+                                        format!("{} {} doesn't work with {which} — you have {other_name} {have}.", m.name, m.version)
+                                    } else {
+                                        format!("{} {} may have problems with {which} — you have {other_name} {have}.", m.name, m.version)
+                                    }
                                 },
                                 needs: None,
                                 other_file: Some(other_file.clone()),
+                                mod_id: Some(m.id.clone()),
+                                other_mod_id: Some(other.clone()),
+                                range: range.as_ref().map(|r| r.text()),
                             });
                         }
                     }
@@ -621,7 +655,7 @@ mod real_mods {
     #[ignore]
     fn real_mod_report() {
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let r = rt.block_on(super::check_mods("T".into())).unwrap();
+        let r = rt.block_on(super::check_mods(std::env::var("PN_CHECK_ID").unwrap_or_else(|_| "T".into()))).unwrap();
         println!("checked {} jars", r.checked);
         for m in &r.mods { println!("  mod {}", m); }
         for i in &r.issues { println!("  [{}:{}] {} — {}", i.severity, i.kind, i.file, i.message); }

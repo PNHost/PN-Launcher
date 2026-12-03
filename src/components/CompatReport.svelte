@@ -3,7 +3,7 @@
   import { slide } from "svelte/transition";
   import { app } from "../lib/app.svelte";
   import { api, type CompatReport, type CompatIssue, type ContentFile, type Instance } from "../lib/bridge";
-  import { SOURCES, plan, versionFor, type Item } from "../lib/sources";
+  import { fixDependency, fixClash } from "../lib/fixmods";
   import Icon from "./Icon.svelte";
 
   let { inst, files, onchanged, onsearch }: {
@@ -51,34 +51,32 @@
     }
   }
 
-  /** Install a missing dependency: try the Modrinth project whose slug matches the mod id. */
+  /** Install a dependency version the dependent mod accepts (author-pinned build first), verified. */
   async function getDependency(issue: CompatIssue) {
-    const id = issue.needs!;
-    busy = issue.file + id;
+    busy = issue.file + issue.needs;
     try {
-      let item: Item | null = null;
-      try {
-        item = await SOURCES.modrinth.project(id);
-      } catch {}
-      const v = item && (await versionFor("mods", item, inst));
-      if (!item || !v) {
-        onsearch(id);
-        return;
-      }
-      const existing = files ?? [];
-      const have = new Set(existing.filter((f) => f.meta?.provider && f.meta.project_id).map((f) => `${f.meta!.provider}:${f.meta!.project_id}`));
-      const entries = await plan("mods", [{ item, version: v }], inst, have);
-      for (const e of entries) {
-        const old = existing.find((f) => f.meta?.provider === e.item.source && f.meta?.project_id === e.item.id);
-        if (old && e.meta) e.meta.replaces = old.raw;
-        await api.installContent(inst.id, "mods", e.url, e.item.title, e.meta);
-      }
-      app.toast(`Installed ${item.title}${entries.length > 1 ? ` (+${entries.length - 1} more)` : ""}`, "success");
+      app.toast(await fixDependency(inst, files ?? [], issue), "success");
       onchanged();
+    } catch (e) {
+      const msg = String((e as any)?.message ?? e);
+      if (msg.startsWith("NOT_FOUND:")) onsearch(msg.slice(10));
+      else app.error(e);
+      onchanged();
+    } finally {
+      busy = null;
+    }
+  }
+
+  /** Find versions of the two clashing mods that work together. */
+  async function findCompatible(issue: CompatIssue) {
+    busy = "c" + issue.file;
+    try {
+      app.toast(await fixClash(inst, files ?? [], issue), "success");
     } catch (e) {
       app.error(e);
     } finally {
       busy = null;
+      onchanged();
     }
   }
 
@@ -110,13 +108,16 @@
             <div class="fix">
               {#if (i.kind === "missing" || i.kind === "version") && i.needs}
                 <button class="btn primary sm" disabled={!!busy} onclick={() => getDependency(i)}>
-                  {#if busy === i.file + i.needs}<div class="spin small"></div>{:else}<Icon name="download" size={13} />{/if} Get {i.needs}
+                  {#if busy === i.file + i.needs}<div class="spin small"></div> Finding the right version…{:else}<Icon name="download" size={13} /> Get {i.needs}{/if}
                 </button>
               {/if}
               {#if i.kind === "duplicate" && i.other_file}
                 <button class="btn sm" disabled={!!busy} onclick={() => remove(i.other_file!)}>Remove {i.other_file}</button>
                 <button class="btn sm" disabled={!!busy} onclick={() => remove(i.file)}>Remove {i.file}</button>
               {:else if (i.kind === "breaks" || i.kind === "conflicts") && i.other_file}
+                <button class="btn primary sm" disabled={!!busy} onclick={() => findCompatible(i)}>
+                  {#if busy === "c" + i.file}<div class="spin small"></div> Trying versions…{:else}<Icon name="refresh" size={13} /> Find compatible versions{/if}
+                </button>
                 <button class="btn sm" disabled={!!busy} onclick={() => disable(i.file)}>Disable {i.mod_name}</button>
                 <button class="btn sm" disabled={!!busy} onclick={() => disable(i.other_file!)}>Disable {i.other_file}</button>
               {:else}

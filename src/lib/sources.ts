@@ -34,6 +34,8 @@ export interface Version {
   deps: string[];
   /** Project ids this file says it can't run with. */
   incompatible?: string[];
+  /** Exact dependency builds the author pinned (Modrinth): project id → version id. */
+  depVersions?: Record<string, string>;
 }
 
 export interface ContentMeta {
@@ -168,6 +170,39 @@ function mrItem(h: any): Item {
   };
 }
 
+/** A Modrinth version object → our Version. */
+export function mrVersion(v: any): Version {
+  const f = v.files.find((x: any) => x.primary) ?? v.files[0];
+  const req = (v.dependencies ?? []).filter((d: any) => d.dependency_type === "required" && d.project_id);
+  return {
+    id: v.id,
+    name: v.name,
+    number: v.version_number,
+    game_versions: v.game_versions,
+    loaders: v.loaders,
+    type: v.version_type,
+    date: v.date_published,
+    url: f?.url ?? null,
+    filename: f?.filename,
+    size: f?.size,
+    deps: req.map((d: any) => d.project_id),
+    depVersions: Object.fromEntries(req.filter((d: any) => d.version_id).map((d: any) => [d.project_id, d.version_id])),
+    incompatible: (v.dependencies ?? []).filter((d: any) => d.dependency_type === "incompatible" && d.project_id).map((d: any) => d.project_id),
+  };
+}
+
+/** The exact dependency build a Modrinth author pinned, if it fits the instance. */
+export async function pinnedVersion(versionId: string, inst: Instance, kind: ContentKind): Promise<Version | null> {
+  try {
+    const v = mrVersion(await mr<any>(`/version/${versionId}`));
+    const mcOk = !inst.mc_version || v.game_versions.includes(inst.mc_version);
+    const loaderOk = kind !== "mods" || !inst.loader || v.loaders.includes(inst.loader);
+    return mcOk && loaderOk ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 const modrinth: Source = {
   id: "modrinth",
   label: "Modrinth",
@@ -199,23 +234,7 @@ const modrinth: Source = {
     if (kind === "datapacks") u.set("loaders", JSON.stringify(["datapack"]));
     else if (usesLoader(kind) && inst?.loader) u.set("loaders", JSON.stringify([inst.loader]));
     const vs = await mr<any[]>(`/project/${it.id}/version?${u}`);
-    return vs.map((v) => {
-      const f = v.files.find((x: any) => x.primary) ?? v.files[0];
-      return {
-        id: v.id,
-        name: v.name,
-        number: v.version_number,
-        game_versions: v.game_versions,
-        loaders: v.loaders,
-        type: v.version_type,
-        date: v.date_published,
-        url: f?.url ?? null,
-        filename: f?.filename,
-        size: f?.size,
-        deps: (v.dependencies ?? []).filter((d: any) => d.dependency_type === "required" && d.project_id).map((d: any) => d.project_id),
-        incompatible: (v.dependencies ?? []).filter((d: any) => d.dependency_type === "incompatible" && d.project_id).map((d: any) => d.project_id),
-      };
-    });
+    return vs.map(mrVersion);
   },
   async project(id) {
     return mrItem(await mr<any>(`/project/${id}`));
@@ -317,9 +336,9 @@ export async function plan(
     out.push({ item, version, url, meta: metaFor(item, version, inst), dependency: false });
   }
   if (kind !== "mods") return out;
-  const queue = out.map((e) => ({ source: e.item.source, deps: e.version.deps }));
+  const queue = out.map((e) => ({ source: e.item.source, deps: e.version.deps, pins: e.version.depVersions ?? {} }));
   while (queue.length) {
-    const { source, deps } = queue.shift()!;
+    const { source, deps, pins } = queue.shift()!;
     for (const dep of deps) {
       const key = `${source}:${dep}`;
       if (seen.has(key) || installedProjects.has(key)) continue;
@@ -327,11 +346,13 @@ export async function plan(
       try {
         const src = SOURCES[source];
         const item = await src.project(dep);
-        const v = bestVersion(await src.versions(kind, item, inst));
+        // Use the exact build the author pinned when there is one (e.g. Iris → a specific Sodium).
+        const pinned = source === "modrinth" && pins[dep] ? await pinnedVersion(pins[dep], inst, kind) : null;
+        const v = pinned ?? bestVersion(await src.versions(kind, item, inst));
         if (!v) continue;
         const url = await src.url(item, v);
         out.push({ item, version: v, url, meta: metaFor(item, v, inst), dependency: true });
-        queue.push({ source, deps: v.deps });
+        queue.push({ source, deps: v.deps, pins: v.depVersions ?? {} });
       } catch {
         // A dependency that can't be resolved shouldn't block the rest.
       }
@@ -375,4 +396,58 @@ export async function installWorldContent(kind: ContentKind, it: Item, v: Versio
     return api.installDatapack(inst.id, world, url, it.title);
   }
   throw new Error("Not a world content type.");
+}
+
+
+// ---------------- version ranges (same rules as the mod loaders) ----------------
+
+function parseVer(v: string): { n: number[]; pre: string | null } | null {
+  const m = v.trim().replace(/^v/, "").match(/^(\d+(?:\.\d+)*)(?:-([^+]*))?/);
+  return m ? { n: m[1].split(".").map(Number), pre: m[2] ?? null } : null;
+}
+export function cmpVer(a: string, b: string): number | null {
+  const x = parseVer(a), y = parseVer(b);
+  if (!x || !y) return null;
+  for (let i = 0; i < Math.max(x.n.length, y.n.length); i++) {
+    const d = (x.n[i] ?? 0) - (y.n[i] ?? 0);
+    if (d) return Math.sign(d);
+  }
+  if (x.pre === y.pre) return 0;
+  if (x.pre === null) return 1;
+  if (y.pre === null) return -1;
+  return x.pre < y.pre ? -1 : 1;
+}
+function pred(p: string, v: string): boolean {
+  p = p.trim();
+  if (!p || p === "*") return true;
+  const m = p.match(/^(>=|<=|>|<|=|~|\^)?(.*)$/)!;
+  const op = m[1] ?? "", rest = m[2].trim();
+  if (/[xX*]/.test(rest)) {
+    const pre = rest.split(".").filter((s) => !/^[xX*]$/.test(s));
+    const vp = v.split(/[.+-]/);
+    return pre.every((s, i) => vp[i] === s);
+  }
+  const c = cmpVer(v, rest);
+  if (c === null) return true;
+  const n = parseVer(rest)!.n;
+  switch (op) {
+    case ">=": return c >= 0;
+    case "<=": return c <= 0;
+    case ">": return c > 0;
+    case "<": return c < 0;
+    case "~": return c >= 0 && (cmpVer(v, n.length >= 2 ? `${n[0]}.${n[1] + 1}` : `${n[0] + 1}`) ?? -1) < 0;
+    case "^": return c >= 0 && (cmpVer(v, n[0] > 0 ? `${n[0] + 1}` : `0.${(n[1] ?? 0) + 1}`) ?? -1) < 0;
+    default: return c === 0;
+  }
+}
+/** Fabric-style range text: space = all must match, " or " = any. */
+export function rangeOk(range: string | null | undefined, v: string): boolean {
+  if (!range) return true;
+  return range.split(" or ").some((alt) => alt.trim().split(/\s+/).every((p) => pred(p, v)));
+}
+/** The mod's own version hidden in a Modrinth version number like "mc26.3-0.9.2-fabric". */
+export function modVersionOf(v: Version, mc?: string | null): string {
+  const nums = (v.number ?? v.name).match(/\d+(?:\.\d+)+(?:-(?:alpha|beta|rc|pre)(?:[.-]?\d+)*)?/gi) ?? [];
+  const skip = new Set([mc ?? "", ...v.game_versions]);
+  return nums.find((n) => !skip.has(n) && !skip.has(n.split("-")[0])) ?? nums[0] ?? "";
 }
