@@ -31,6 +31,10 @@ src-tauri/
 | Sign-in | Rust | `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, `/oauth/logout` |
 | Game panel | Rust (session in memory) | `client.planetnation.org/api/client/*` + Wings websocket |
 | Minecraft versions & loaders | Rust | `meta.prismlauncher.org/v1/*` |
+| Modrinth search & files | UI (`fetch`, CORS is open, no key) | `api.modrinth.com/v2/*` |
+| CurseForge search & files | Rust, with the Planet Nation access token | `client.planetnation.org/api/launcher/curseforge/*` (panel relay) |
+| Skins & capes | Rust, with the account's Minecraft token from Prism | `api.minecraftservices.com/minecraft/profile/*` |
+| Running games | Rust (process scan every 2 s) | Java processes whose command line points into `<data>/prism/instances/<id>` |
 | Launch / import / accounts | Rust → Prism CLI | `prismlauncher -d … -l <id> [-s host:port]`, `-I <archive>` |
 
 ## Prism integration
@@ -54,7 +58,10 @@ src-tauri/
 | `mc_versions`, `loader_versions` | Every Java version and its loader versions |
 | `list_instances`, `create_instance`, `rename_instance`, `delete_instance`, `open_instance_folder` | Instances |
 | `list_instance_content`, `remove_instance_content` | Mods / packs / shaders in an instance |
-| `launch_instance` | Start the game, optionally joining a server; events arrive on `game-state` |
+| `launch_instance` | Start the game (optionally joining a server, as a chosen account, or restarting a running game); events arrive on `game-state` (`launching`, `running`, `stopped`) |
+| `running_instances`, `stop_instance` | Running games and closing them |
+| `mc_accounts`, `mc_profile`, `mc_skin_upload`, `mc_skin_url`, `mc_skin_reset`, `mc_cape` | Minecraft accounts, skins and capes |
+| `cf_request` | CurseForge via the Planet Nation relay |
 | `install_content`, `install_modpack` | Planet Nation downloads; progress arrives on `download-progress` |
 
 ## Browser preview

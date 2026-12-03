@@ -390,13 +390,100 @@ pub fn content_folder(kind: &str) -> Result<&'static str> {
     })
 }
 
-// ---------------- launching ----------------
+// ---------------- launching & running state ----------------
 
 #[derive(Clone, Serialize)]
-struct GameEvent {
-    id: String,
-    state: String,
-    detail: Option<String>,
+pub struct GameEvent {
+    pub id: String,
+    /// "launching" | "running" | "stopped"
+    pub state: String,
+    pub detail: Option<String>,
+}
+
+/// Instances whose game process is currently running, keyed by instance id → Java PID.
+static RUNNING: std::sync::LazyLock<std::sync::Mutex<HashMap<String, u32>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Finds running Minecraft (Java) processes that belong to one of our instances. Prism starts the
+/// game with paths inside `<data>/prism/instances/<id>/…` on the command line, which identifies it.
+pub fn scan_running() -> HashMap<String, u32> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let root = prism_root().join("instances");
+    let root_s = root.to_string_lossy().to_string();
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always));
+    let mut out = HashMap::new();
+    for (pid, p) in sys.processes() {
+        let cmd: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().to_string()).collect();
+        let Some(first) = cmd.first() else { continue };
+        let exe = first.rsplit(['/', '\\']).next().unwrap_or(first).to_ascii_lowercase();
+        if !exe.starts_with("java") {
+            continue;
+        }
+        for arg in &cmd {
+            if let Some(i) = arg.find(&root_s) {
+                let rest = arg[i + root_s.len()..].trim_start_matches(['/', '\\']);
+                let id = rest.split(['/', '\\']).next().unwrap_or_default();
+                if valid_id(id) {
+                    out.insert(id.to_string(), pid.as_u32());
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Background watcher: emits `game-state` running/stopped whenever an instance's game starts or ends.
+pub fn start_monitor(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let now = tauri::async_runtime::spawn_blocking(scan_running).await.unwrap_or_default();
+            let changes: Vec<(String, bool)> = {
+                let mut prev = RUNNING.lock().unwrap();
+                let mut c: Vec<(String, bool)> = now.keys().filter(|k| !prev.contains_key(*k)).map(|k| (k.clone(), true)).collect();
+                c.extend(prev.keys().filter(|k| !now.contains_key(*k)).map(|k| (k.clone(), false)));
+                *prev = now;
+                c
+            };
+            for (id, running) in changes {
+                let state = if running { "running" } else { "stopped" };
+                let _ = app.emit("game-state", GameEvent { id, state: state.into(), detail: None });
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+    });
+}
+
+fn is_running(id: &str) -> bool {
+    RUNNING.lock().unwrap().contains_key(id) || scan_running().contains_key(id)
+}
+
+#[tauri::command]
+pub async fn running_instances() -> Result<Vec<String>> {
+    Ok(RUNNING.lock().unwrap().keys().cloned().collect())
+}
+
+fn kill_pid(pid: u32) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System};
+    let pid = Pid::from_u32(pid);
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
+    match sys.process(pid) {
+        Some(p) => p.kill_with(Signal::Term).unwrap_or_else(|| p.kill()),
+        None => false,
+    }
+}
+
+/// Closes the running game for an instance (like closing the game window — unsaved progress
+/// since the last autosave can be lost).
+#[tauri::command]
+pub async fn stop_instance(id: String) -> Result<()> {
+    let pid = scan_running().get(&id).copied().ok_or_else(|| AppError::msg("That instance isn't running."))?;
+    if !kill_pid(pid) {
+        return Err(AppError::msg("Couldn't stop the game. Close it from its window instead."));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -405,6 +492,7 @@ pub async fn launch_instance(
     id: String,
     server: Option<String>,
     profile: Option<String>,
+    restart: Option<bool>,
 ) -> Result<()> {
     instance_dir(&id)?;
     let mut args = vec!["-l".to_string(), id.clone()];
@@ -417,16 +505,46 @@ pub async fn launch_instance(
         args.push(s);
     }
     if let Some(p) = profile.filter(|p| !p.is_empty()) {
+        if !p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(AppError::msg("Invalid Minecraft account name."));
+        }
         args.push("-a".into());
         args.push(p);
     }
+
+    // Prism ignores a launch request for an instance that is already running, so handle it here.
+    if is_running(&id) {
+        if !restart.unwrap_or(false) {
+            return Err(AppError::msg("ALREADY_RUNNING"));
+        }
+        if let Some(pid) = scan_running().get(&id).copied() {
+            kill_pid(pid);
+        }
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            if !scan_running().contains_key(&id) {
+                break;
+            }
+        }
+        if scan_running().contains_key(&id) {
+            return Err(AppError::msg("The game is still closing. Try again in a moment."));
+        }
+        RUNNING.lock().unwrap().remove(&id);
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await; // let Prism notice the exit
+    }
+
     let mut child = command(&app, &args)?.spawn()?;
     let _ = app.emit("game-state", GameEvent { id: id.clone(), state: "launching".into(), detail: None });
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
         let status = child.wait().await;
-        let detail = status.ok().and_then(|s| s.code()).map(|c| c.to_string());
-        let _ = app2.emit("game-state", GameEvent { id, state: "handed-off".into(), detail });
+        // Prism exits when the game closes, or straight away if it handed the request to an
+        // already-open Prism. Give the game a moment to show up before declaring it stopped.
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        if !scan_running().contains_key(&id) {
+            let detail = status.ok().and_then(|s| s.code()).map(|c| c.to_string());
+            let _ = app2.emit("game-state", GameEvent { id, state: "stopped".into(), detail });
+        }
     });
     Ok(())
 }
@@ -471,29 +589,6 @@ pub async fn prism_info(app: AppHandle) -> Result<PrismInfo> {
         }),
         data_dir: prism_root().to_string_lossy().to_string(),
     })
-}
-
-/// Minecraft accounts configured in Prism — display data only (name, UUID, active). Tokens are
-/// never read out of Prism's file.
-#[tauri::command]
-pub async fn mc_accounts() -> Result<Vec<Value>> {
-    let p = prism_root().join("accounts.json");
-    let Ok(text) = std::fs::read_to_string(p) else { return Ok(vec![]) };
-    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    Ok(v["accounts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|a| {
-            let name = a.pointer("/profile/name").and_then(Value::as_str)?;
-            Some(json!({
-                "name": name,
-                "uuid": a.pointer("/profile/id").and_then(Value::as_str),
-                "type": a.get("type").and_then(Value::as_str).unwrap_or("MSA"),
-                "active": a.get("active").and_then(Value::as_bool).unwrap_or(false),
-            }))
-        })
-        .collect())
 }
 
 // ---------------- version metadata (every Java Edition version) ----------------

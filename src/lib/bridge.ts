@@ -1,7 +1,7 @@
 // Typed bridge to the Rust backend. Outside Tauri (plain browser preview) it falls back to a mock
 // so the UI can be developed and demoed without building the native app.
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import { mockInvoke } from "./mock";
+import { mockInvoke, mockListen } from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -12,7 +12,7 @@ export async function call<T>(cmd: string, args?: Record<string, unknown>): Prom
 }
 
 export async function on<T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn> {
-  if (!inTauri) return () => {};
+  if (!inTauri) return mockListen(event, cb);
   const { listen } = await import("@tauri-apps/api/event");
   return listen<T>(event, (e) => cb(e.payload));
 }
@@ -82,6 +82,18 @@ export interface McAccount {
   uuid?: string;
   type: string;
   active: boolean;
+  skin_url?: string | null;
+  skin_variant?: string | null;
+  cape_id?: string | null;
+  capes?: { id: string; alias?: string; url?: string }[];
+  session_valid: boolean;
+}
+
+export interface McProfile {
+  id: string;
+  name: string;
+  skins: { id: string; state: "ACTIVE" | "INACTIVE"; url: string; variant: "CLASSIC" | "SLIM"; alias?: string }[];
+  capes: { id: string; state: "ACTIVE" | "INACTIVE"; url: string; alias: string }[];
 }
 
 export interface PanelStatus {
@@ -117,7 +129,22 @@ export const api = {
   instanceContent: (id: string, kind: string) =>
     call<{ file: string; enabled: boolean; size: number; raw: string }[]>("list_instance_content", { id, kind }),
   removeContent: (id: string, kind: string, file: string) => call<void>("remove_instance_content", { id, kind, file }),
-  launch: (id: string, server?: string | null) => call<void>("launch_instance", { id, server: server ?? null, profile: null }),
+  launch: (id: string, opts: { server?: string | null; profile?: string | null; restart?: boolean } = {}) =>
+    call<void>("launch_instance", { id, server: opts.server ?? null, profile: opts.profile ?? null, restart: opts.restart ?? false }),
+  running: () => call<string[]>("running_instances"),
+  stop: (id: string) => call<void>("stop_instance", { id }),
+
+  mcProfile: (uuid: string) => call<McProfile>("mc_profile", { uuid }),
+  skinUpload: (uuid: string, model: string, png: Uint8Array) => call<McProfile>("mc_skin_upload", { uuid, model, png: Array.from(png) }),
+  skinUrl: (uuid: string, model: string, url: string) => call<McProfile>("mc_skin_url", { uuid, model, url }),
+  skinReset: (uuid: string) => call<McProfile>("mc_skin_reset", { uuid }),
+  cape: (uuid: string, capeId: string | null) => call<McProfile>("mc_cape", { uuid, capeId }),
+
+  cf: <T = any>(path: string, query: Record<string, string | number | undefined | null> = {}) =>
+    call<T>("cf_request", {
+      path,
+      query: Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, String(v)])),
+    }),
   openPrism: (instance?: string) => call<void>("open_prism", { instance: instance ?? null }),
 
   installContent: (instance: string, kind: string, url: string, name: string) =>

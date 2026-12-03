@@ -2,8 +2,9 @@
   import { fly, fade } from "svelte/transition";
   import { app } from "../lib/app.svelte";
   import { api, openUrl, type Instance } from "../lib/bridge";
-  import { listContent, getContent, LOADERS, RP_CATEGORIES, RP_RESOLUTIONS, type ContentItem, type ContentKind } from "../lib/pn";
-  import { compact, markdown, bytes, LOADER_LABEL } from "../lib/format";
+  import { RP_CATEGORIES, RP_RESOLUTIONS, type ContentKind } from "../lib/pn";
+  import { SOURCES, type Item, type SourceId } from "../lib/sources";
+  import { compact, markdown, sanitize, bytes, LOADER_LABEL } from "../lib/format";
   import Icon from "../components/Icon.svelte";
   import Modal from "../components/Modal.svelte";
   import InstancePicker from "../components/InstancePicker.svelte";
@@ -14,31 +15,47 @@
     { id: "shaders", label: "Shaders", icon: "sparkles" },
     { id: "resourcepacks", label: "Resource Packs", icon: "image" },
   ];
+  const SOURCE_TABS: { id: SourceId; label: string; color: string }[] = [
+    { id: "planetnation", label: "Planet Nation", color: "#5b8cff" },
+    { id: "modrinth", label: "Modrinth", color: "#1bd96a" },
+    { id: "curseforge", label: "CurseForge", color: "#f16436" },
+  ];
 
+  let sourceId = $state<SourceId>((() => { try { return (localStorage.getItem("pn.source") as SourceId) || "planetnation"; } catch { return "planetnation"; } })());
+  const source = $derived(SOURCES[sourceId]);
   let q = $state("");
   let version = $state("");
   let loader = $state("");
+  let sort = $state("");
   let category = $state("");
   let resolution = $state("");
-  let items = $state<ContentItem[]>([]);
+  let items = $state<Item[]>([]);
   let total = $state(0);
   let loading = $state(false);
-  let failed = $state(false);
-  let detail = $state<ContentItem | null>(null);
+  let failed = $state<string | null>(null);
+  let detail = $state<Item | null>(null);
   let galleryIdx = $state(0);
-  let picking = $state<ContentItem | null>(null);
+  let picking = $state<Item | null>(null);
   let installing = $state<string | null>(null);
 
   const target = $derived(app.instances.find((i) => i.id === app.targetInstance) ?? null);
-  const releases = $derived(app.versions.filter((v) => v.type === "release").slice(0, 60));
+  const releases = $derived(app.versions.filter((v) => v.type === "release").slice(0, 80));
+  const kind = $derived(app.browseKind);
   app.loadVersions();
   if (!app.instances.length) app.refreshInstances();
 
+  function setSource(s: SourceId) {
+    sourceId = s;
+    loader = "";
+    sort = "";
+    try { localStorage.setItem("pn.source", s); } catch {}
+  }
+
   // Preselect filters from the target instance.
   $effect(() => {
-    if (target && app.browseKind !== "modpacks" && app.browseKind !== "resourcepacks") {
+    if (target && kind !== "modpacks" && kind !== "resourcepacks") {
       version = target.mc_version ?? "";
-      if (app.browseKind === "mods") loader = target.loader ?? "";
+      if (kind === "mods") loader = target.loader ?? "";
     }
   });
 
@@ -47,29 +64,32 @@
   async function load(reset = true) {
     const my = ++seq;
     loading = true;
-    failed = false;
+    failed = null;
     try {
-      const kind = app.browseKind;
-      const r = await listContent(kind, {
-        q: q || undefined,
-        version: version || undefined,
-        loader: kind !== "resourcepacks" ? loader || undefined : undefined,
-        category: kind === "resourcepacks" ? category || undefined : undefined,
-        resolution: kind === "resourcepacks" ? resolution || undefined : undefined,
-        limit: 24,
-        offset: reset ? 0 : items.length,
-      });
+      const k = kind;
+      let r;
+      if (sourceId === "planetnation" && k === "resourcepacks" && (category || resolution)) {
+        // Planet Nation resource packs also filter by style and resolution.
+        const { listContent } = await import("../lib/pn");
+        const p = await listContent(k, { q: q || undefined, version: version || undefined, category: category || undefined, resolution: resolution || undefined, limit: 24, offset: reset ? 0 : items.length });
+        r = { ...p, items: p.items.map((i) => ({ ...i, source: "planetnation" as const })) };
+      } else {
+        r = await source.search(k, { q: q || undefined, version: version || undefined, loader: loader || undefined, sort: sort || undefined, limit: 24, offset: reset ? 0 : items.length });
+      }
       if (my !== seq) return;
       items = reset ? r.items : [...items, ...r.items];
       total = r.total;
     } catch (e) {
-      if (my === seq) { failed = true; if (reset) items = []; }
+      if (my === seq) {
+        failed = String((e as any)?.message ?? e);
+        if (reset) items = [];
+      }
     } finally {
       if (my === seq) loading = false;
     }
   }
   $effect(() => {
-    app.browseKind; q; version; loader; category; resolution;
+    sourceId; app.browseKind; q; version; loader; sort; category; resolution;
     clearTimeout(timer);
     timer = setTimeout(() => load(true), q ? 300 : 0);
   });
@@ -81,33 +101,33 @@
     resolution = "";
   }
 
-  async function open(it: ContentItem) {
+  async function open(it: Item) {
     detail = it;
     galleryIdx = 0;
     try {
-      const full = await getContent(app.browseKind, it.id);
-      if (detail?.id === it.id) detail = { ...it, ...full };
+      const full = await source.details(kind, it);
+      if (detail?.id === it.id) detail = full;
     } catch {}
   }
 
   const folder: Record<ContentKind, string> = { modpacks: "", mods: "mods", shaders: "shaderpacks", resourcepacks: "resourcepacks" };
 
-  async function install(it: ContentItem, inst?: Instance) {
-    if (!it.download_url) {
-      if (it.page_url) openUrl(it.page_url);
-      return;
-    }
+  async function install(it: Item, inst?: Instance) {
     installing = it.id;
     try {
-      if (app.browseKind === "modpacks") {
-        const r = await api.installModpack(it.download_url, it.title);
-        if (r.handed_to_prism) app.toast("This modpack format is installed by Prism — follow the import window.", "info");
+      const files = await SOURCES[it.source].resolve(kind, it, kind === "modpacks" ? null : (inst ?? null));
+      if (kind === "modpacks") {
+        const r = await api.installModpack(files[0].url, it.title);
+        if (r.handed_to_prism) app.toast("Prism is importing this modpack — follow its window. It appears in Instances when done.", "info");
         else app.toast(`${it.title} is ready to play!`, "success", r.instance ? { label: "Play", run: () => app.launch(r.instance!) } : undefined);
         app.refreshInstances();
-      } else if (inst) {
-        const file = await api.installContent(inst.id, folder[app.browseKind], it.download_url, it.title);
-        app.toast(`Installed ${file} into ${inst.name}`, "success");
+        return;
       }
+      if (!inst) return;
+      const names: string[] = [];
+      for (const f of files) names.push(await api.installContent(inst.id, folder[kind], f.url, f.name));
+      const deps = names.length - 1;
+      app.toast(`Installed ${it.title} into ${inst.name}${deps > 0 ? ` (+${deps} required ${deps === 1 ? "library" : "libraries"})` : ""}`, "success");
     } catch (e) {
       app.error(e);
     } finally {
@@ -115,34 +135,43 @@
     }
   }
 
-  function startInstall(it: ContentItem) {
-    if (app.browseKind === "modpacks") return install(it);
+  function startInstall(it: Item) {
+    if (kind === "modpacks") return install(it);
     if (target) return install(it, target);
     picking = it;
   }
 
-  const loaderOptions = $derived(LOADERS[app.browseKind]);
+  const loaderOptions = $derived(source.loaders[kind]);
   const compatVersions = $derived(picking?.game_versions ?? []);
-  const compatLoaders = $derived(app.browseKind === "mods" ? (picking?.loaders ?? []) : []);
+  const compatLoaders = $derived(kind === "mods" ? (picking?.loaders ?? []).filter((l) => ["fabric", "quilt", "forge", "neoforge"].includes(l)) : []);
+  const sourceColor = $derived(SOURCE_TABS.find((s) => s.id === sourceId)!.color);
 </script>
 
-<div class="page">
+<div class="page" style="--src:{sourceColor}">
   <div class="page-head">
     <div>
       <h1>Browse</h1>
-      <p class="muted">Content uploaded to Planet Nation by its creators — installed straight into your instances.</p>
+      <p class="muted">Modpacks, mods, shaders and resource packs — installed straight into your instances.</p>
+    </div>
+    <span class="spacer"></span>
+    <div class="sources" role="tablist" aria-label="Source">
+      {#each SOURCE_TABS as s}
+        <button role="tab" aria-selected={sourceId === s.id} class:on={sourceId === s.id} style="--c:{s.color}" onclick={() => setSource(s.id)}>
+          <span class="sdot"></span>{s.label}
+        </button>
+      {/each}
     </div>
   </div>
 
   <div class="kinds">
     {#each KINDS as k}
-      <button class="kind" class:on={app.browseKind === k.id} onclick={() => setKind(k.id)}>
+      <button class="kind" class:on={kind === k.id} onclick={() => setKind(k.id)}>
         <Icon name={k.icon} size={16} /> {k.label}
       </button>
     {/each}
   </div>
 
-  {#if target && app.browseKind !== "modpacks"}
+  {#if target && kind !== "modpacks"}
     <div class="target" in:fly={{ y: -8, duration: 300 }}>
       <Icon name="instances" size={16} /> Installing into <b>{target.name}</b> <span class="dim">({target.mc_version}{target.loader ? ` · ${LOADER_LABEL[target.loader]}` : ""})</span>
       <span class="spacer"></span>
@@ -153,39 +182,50 @@
   <div class="filters">
     <div class="search">
       <Icon name="search" size={15} />
-      <input class="input" placeholder="Search {KINDS.find((k) => k.id === app.browseKind)?.label.toLowerCase()}" bind:value={q} />
+      <input class="input" placeholder="Search {source.label} {KINDS.find((k) => k.id === kind)?.label.toLowerCase()}" bind:value={q} />
     </div>
-    <select class="input" bind:value={version} style="width:150px">
+    <select class="input" bind:value={version} style="width:140px">
       <option value="">All versions</option>
       {#each releases as v}<option value={v.version}>{v.version}</option>{/each}
     </select>
     {#if loaderOptions.length}
-      <select class="input" bind:value={loader} style="width:150px">
+      <select class="input" bind:value={loader} style="width:140px">
         <option value="">All loaders</option>
         {#each loaderOptions as l}<option value={l}>{LOADER_LABEL[l] ?? l}</option>{/each}
       </select>
     {/if}
-    {#if app.browseKind === "resourcepacks"}
-      <select class="input" bind:value={category} style="width:150px">
+    {#if sourceId === "planetnation" && kind === "resourcepacks"}
+      <select class="input" bind:value={category} style="width:140px">
         <option value="">All styles</option>
         {#each RP_CATEGORIES as c}<option value={c}>{c}</option>{/each}
       </select>
-      <select class="input" bind:value={resolution} style="width:120px">
+      <select class="input" bind:value={resolution} style="width:110px">
         <option value="">Any res.</option>
         {#each RP_RESOLUTIONS as r}<option value={r}>{r}</option>{/each}
+      </select>
+    {/if}
+    {#if source.sorts.length}
+      <select class="input" bind:value={sort} style="width:130px">
+        <option value="">Sort: auto</option>
+        {#each source.sorts as s}<option value={s.id}>{s.label}</option>{/each}
       </select>
     {/if}
     <span class="dim count">{loading ? "Loading…" : `${compact(total)} results`}</span>
   </div>
 
   {#if failed && !items.length}
-    <div class="empty"><div class="big">🛰️</div><h2>Couldn't reach Planet Nation</h2><button class="btn" onclick={() => load(true)}><Icon name="refresh" size={15} /> Try again</button></div>
+    <div class="empty">
+      <div class="big">🛰️</div>
+      <h2>Couldn't load {source.label}</h2>
+      <p>{failed}</p>
+      <button class="btn" onclick={() => load(true)}><Icon name="refresh" size={15} /> Try again</button>
+    </div>
   {:else if !items.length && loading}
     <div class="grid cgrid">{#each Array(8) as _}<div class="skeleton" style="height:230px"></div>{/each}</div>
   {:else if !items.length}
     <div class="empty" in:fade><div class="big">🔭</div><h2>Nothing found</h2><p>Try a different search or remove a filter.</p></div>
   {:else}
-    {#key app.browseKind}
+    {#key `${sourceId}:${kind}`}
       <div class="grid cgrid">
         {#each items as it, i (it.id)}
           <div class="citem card hover" in:fly={{ y: 18, duration: 420, delay: (i % 24) * 25 }}>
@@ -199,7 +239,7 @@
               </div>
               <p class="muted small clamp-2 desc">{it.short_description ?? ""}</p>
               <div class="tags">
-                {#each (it.loaders ?? it.categories ?? []).slice(0, 2) as l}<span class="chip accent">{LOADER_LABEL[l] ?? l}</span>{/each}
+                {#each (it.loaders?.length ? it.loaders : (it.categories ?? [])).slice(0, 2) as l}<span class="chip accent">{LOADER_LABEL[l] ?? l}</span>{/each}
                 {#if it.resolution}<span class="chip">{it.resolution}</span>{/if}
                 {#if it.game_versions?.length}<span class="chip">{it.game_versions[0]}{it.game_versions.length > 1 ? ` +${it.game_versions.length - 1}` : ""}</span>{/if}
               </div>
@@ -209,7 +249,7 @@
               <span class="spacer"></span>
               <button class="btn primary sm" disabled={installing === it.id} onclick={() => startInstall(it)}>
                 {#if installing === it.id}<div class="spin" style="width:14px;height:14px"></div>{:else}<Icon name="download" size={14} />{/if}
-                {app.browseKind === "modpacks" ? "Install" : "Add"}
+                {kind === "modpacks" ? "Install" : "Add"}
               </button>
             </div>
           </div>
@@ -222,6 +262,7 @@
       </div>
     {/if}
   {/if}
+  <p class="dim small credit">{#if sourceId === "modrinth"}Content from Modrinth.{:else if sourceId === "curseforge"}Content from CurseForge, provided through Planet Nation.{:else}Uploaded to Planet Nation by its creators.{/if}</p>
 </div>
 
 {#if detail}
@@ -230,9 +271,9 @@
     <div class="dhead">
       <img src={d.icon_url || "/logo.png"} alt="" />
       <div style="flex:1;min-width:0">
-        <div class="muted">by {d.author}</div>
+        <div class="muted">by {d.author ?? "unknown"} · {SOURCE_TABS.find((s) => s.id === d.source)?.label}</div>
         <div class="tags" style="margin-top:8px">
-          {#each d.loaders ?? d.categories ?? [] as l}<span class="chip accent">{LOADER_LABEL[l] ?? l}</span>{/each}
+          {#each d.loaders ?? [] as l}<span class="chip accent">{LOADER_LABEL[l] ?? l}</span>{/each}
           {#each (d.game_versions ?? []).slice(0, 6) as v}<span class="chip">{v}</span>{/each}
           {#if d.size_bytes}<span class="chip">{bytes(d.size_bytes)}</span>{/if}
         </div>
@@ -240,9 +281,9 @@
       <div class="col" style="gap:8px">
         <button class="btn primary" disabled={installing === d.id} onclick={() => startInstall(d)}>
           {#if installing === d.id}<div class="spin"></div>{:else}<Icon name="download" size={16} />{/if}
-          {app.browseKind === "modpacks" ? "Install modpack" : "Add to instance"}
+          {kind === "modpacks" ? "Install modpack" : "Add to instance"}
         </button>
-        {#if d.page_url}<button class="btn sm" onclick={() => openUrl(d.page_url!)}><Icon name="external" size={14} /> View on Planet Nation</button>{/if}
+        {#if d.page_url}<button class="btn sm" onclick={() => openUrl(d.page_url!)}><Icon name="external" size={14} /> View page</button>{/if}
       </div>
     </div>
     {#if d.gallery?.length}
@@ -251,12 +292,12 @@
         {#if d.gallery.length > 1}
           <button class="gnav l" aria-label="Previous" onclick={() => (galleryIdx = (galleryIdx - 1 + d.gallery!.length) % d.gallery!.length)}><Icon name="left" /></button>
           <button class="gnav r" aria-label="Next" onclick={() => (galleryIdx = (galleryIdx + 1) % d.gallery!.length)}><Icon name="right" /></button>
-          <div class="gdots">{#each d.gallery as _, i}<span class:on={i === galleryIdx}></span>{/each}</div>
+          <div class="gdots">{#each d.gallery.slice(0, 12) as _, i}<span class:on={i === galleryIdx}></span>{/each}</div>
         {/if}
       </div>
     {/if}
     <div class="prose" style="margin-top:14px">
-      {#if d.description}{@html markdown(d.description)}{:else}<p>{d.short_description}</p>{/if}
+      {#if d.description_html}{@html sanitize(d.description_html)}{:else if d.description}{@html markdown(d.description)}{:else}<p>{d.short_description}</p>{/if}
     </div>
   </Modal>
 {/if}
@@ -265,16 +306,21 @@
   {@const p = picking}
   <InstancePicker
     title="Add {p.title}"
-    subtitle="Pick the instance to install it into."
+    subtitle="Pick the instance to install it into. The right version for that instance is chosen automatically."
     versions={compatVersions}
     loaders={compatLoaders}
-    createPreset={{ version: compatVersions[0], loader: compatLoaders.find((l) => ["fabric", "quilt", "forge", "neoforge"].includes(l)) }}
+    createPreset={{ version: compatVersions[0], loader: compatLoaders[0] }}
     onclose={() => (picking = null)}
     onpick={(inst) => { picking = null; install(p, inst); }}
   />
 {/if}
 
 <style>
+  .sources { display: inline-flex; padding: 4px; gap: 2px; background: rgba(0, 0, 0, 0.25); border: 1px solid var(--border); border-radius: 12px; }
+  .sources button { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; color: var(--text-2); font: 650 13px var(--font); cursor: pointer; transition: all 0.25s var(--ease); }
+  .sources button:hover { color: var(--text); }
+  .sources button.on { color: white; background: color-mix(in srgb, var(--c) 28%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 60%, transparent); }
+  .sdot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); box-shadow: 0 0 10px var(--c); }
   .kinds { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
   .kind { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font: 650 14px var(--font); cursor: pointer; transition: all 0.25s var(--ease); }
   .kind:hover { color: var(--text); border-color: var(--border-strong); transform: translateY(-1px); }
@@ -287,6 +333,7 @@
   .count { margin-left: auto; font-size: 12px; }
   .cgrid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
   .citem { display: flex; flex-direction: column; overflow: hidden; }
+  .citem:hover { border-color: color-mix(in srgb, var(--src) 45%, transparent); }
   .cbody { flex: 1; padding: 14px 14px 10px; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; font: inherit; display: flex; flex-direction: column; gap: 10px; }
   .ctop { display: flex; gap: 12px; align-items: center; }
   .ctop img { width: 52px; height: 52px; border-radius: 12px; object-fit: cover; flex: none; background: rgba(0, 0, 0, 0.3); transition: transform 0.4s var(--ease); }
@@ -295,6 +342,7 @@
   .small { font-size: 12px; }
   .tags { display: flex; flex-wrap: wrap; gap: 6px; }
   .cfoot { display: flex; align-items: center; padding: 10px 14px 12px; border-top: 1px solid var(--border); }
+  .credit { text-align: center; margin-top: 22px; }
   .dhead { display: flex; gap: 16px; align-items: flex-start; }
   .dhead > img { width: 76px; height: 76px; border-radius: 16px; object-fit: cover; flex: none; }
   .gallery { position: relative; margin-top: 16px; border-radius: 14px; overflow: hidden; background: rgba(0, 0, 0, 0.35); aspect-ratio: 16/9; display: grid; }

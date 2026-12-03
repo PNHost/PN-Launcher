@@ -276,3 +276,40 @@ pub async fn install_modpack(
     emit(&app, &job, &pack_name, total, Some(total), "done");
     Ok(ModpackResult { instance: Some(inst), handed_to_prism: false })
 }
+
+// ---------------- CurseForge (through Planet Nation) ----------------
+
+/// CurseForge's API requires a secret key, so the launcher never calls it directly. Requests go to
+/// the Planet Nation panel's `/api/launcher/curseforge/…` relay, which holds the key server-side
+/// and only answers callers with a valid Planet Nation login (our OIDC access token).
+#[tauri::command]
+pub async fn cf_request(
+    state: State<'_, AppState>,
+    path: String,
+    query: Option<std::collections::HashMap<String, String>>,
+) -> Result<Value> {
+    if path.is_empty() || path.len() > 120 || path.contains("..") || !path.chars().all(|c| c.is_ascii_alphanumeric() || c == '/' || c == '-') {
+        return Err(AppError::msg("Invalid CurseForge request."));
+    }
+    let token = crate::auth::access_token(&state).await?;
+    let url = format!("{}/api/launcher/curseforge/{}", crate::config::PANEL_URL, path.trim_start_matches('/'));
+    let res = state
+        .http
+        .get(url)
+        .query(&query.unwrap_or_default())
+        .bearer_auth(token)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .send()
+        .await?;
+    let status = res.status();
+    let text = res.text().await.unwrap_or_default();
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    if status.is_success() && !v.is_null() {
+        return Ok(v);
+    }
+    if v.is_null() && (status.as_u16() == 404 || status.is_success()) {
+        return Err(AppError::msg("CurseForge isn't available yet — the Planet Nation relay isn't installed."));
+    }
+    let msg = v.get("error").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("CurseForge request failed (HTTP {status})."));
+    Err(AppError::Msg(msg))
+}

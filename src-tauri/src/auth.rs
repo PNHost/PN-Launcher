@@ -140,7 +140,6 @@ async fn refresh(state: &AppState) -> Result<PnUser> {
 }
 
 /// Returns a valid access token, refreshing it if it is about to expire.
-#[allow(dead_code)]
 pub async fn access_token(state: &AppState) -> Result<String> {
     {
         let guard = state.pn.lock().await;

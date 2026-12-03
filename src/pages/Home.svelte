@@ -2,13 +2,14 @@
   import { onMount } from "svelte";
   import { fly } from "svelte/transition";
   import { app } from "../lib/app.svelte";
-  import { api, type McAccount } from "../lib/bridge";
+  import { api } from "../lib/bridge";
   import { latestRelease, listServers, listContent, avatar, type Server, type ContentItem } from "../lib/pn";
   import { duration, ago, motd, compact, sanitize, LOADER_LABEL } from "../lib/format";
   import Icon from "../components/Icon.svelte";
   import Modal from "../components/Modal.svelte";
+  import PlayButton from "../components/PlayButton.svelte";
 
-  let account = $state<McAccount | null>(null);
+  const account = $derived(app.account);
   let news = $state<Awaited<ReturnType<typeof latestRelease>>>(null);
   let servers = $state<Server[] | null>(null);
   let packs = $state<ContentItem[] | null>(null);
@@ -20,7 +21,6 @@
   const greet = hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 
   onMount(() => {
-    api.mcAccounts().then((a) => (account = a.find((x) => x.active) ?? a[0] ?? null)).catch(() => {});
     latestRelease().then((n) => (news = n)).catch(() => {});
     listServers({ sort: "players", limit: 6, edition: "java" }).then((r) => (servers = r.items)).catch(() => (servers = []));
     listContent("modpacks", { limit: 6 }).then((r) => (packs = r.items)).catch(() => (packs = []));
@@ -35,7 +35,7 @@
       {#if last}
         <p class="muted">Jump back into <b style="color:var(--text)">{last.name}</b> · {last.mc_version}{last.loader ? ` · ${LOADER_LABEL[last.loader]}` : ""} · {duration(last.total_played)}</p>
         <div class="row" style="margin-top:20px">
-          <button class="btn play lg" onclick={() => app.launch(last)}><Icon name="play" size={18} fill /> Play</button>
+          <PlayButton inst={last} size="lg" />
           <button class="btn lg" onclick={() => app.go("instances")}><Icon name="instances" /> All instances</button>
         </div>
       {:else}
@@ -67,7 +67,7 @@
         <button class="rcard card hover" in:fly={{ y: 16, duration: 450, delay: 60 * i }} onclick={() => app.launch(inst)}>
           <div class="rcover" style="--h:{(inst.name.charCodeAt(0) * 37) % 360}">
             <span>{inst.name[0]?.toUpperCase()}</span>
-            <div class="rplay"><Icon name="play" size={20} fill /></div>
+            {#if app.games[inst.id] === "running"}<span class="chip green rlive"><span class="dot on"></span>Running</span>{:else}<div class="rplay"><Icon name="play" size={20} fill /></div>{/if}
           </div>
           <div class="rmeta">
             <div class="clamp-1" style="font-weight:650">{inst.name}</div>
@@ -160,6 +160,7 @@
   .rcover { position: relative; height: 96px; display: grid; place-items: center; background: linear-gradient(135deg, hsl(var(--h) 60% 35%), hsl(calc(var(--h) + 50) 60% 22%)); font-size: 34px; font-weight: 900; color: rgba(255, 255, 255, 0.85); }
   .rplay { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, 0.45); opacity: 0; transition: opacity 0.25s; color: var(--green); }
   .rcard:hover .rplay { opacity: 1; }
+  .rlive { position: absolute; top: 8px; left: 8px; font-size: 11px; }
   .rmeta { padding: 10px 12px 12px; }
   .rmeta .dim { font-size: 12px; margin-top: 2px; }
   .two { display: grid; grid-template-columns: 1.2fr 1fr; gap: 24px; }

@@ -10,12 +10,13 @@
 | Planet Nation **access token** | Memory only | Lasts 1 hour and is never written to disk. |
 | Game panel **session** | Memory only | Comes from the panel's own Planet Nation SSO. Ends when the launcher closes or you sign out. |
 | Planet Nation web session (cookies) | The sign-in webview's private data folder | Lets you sign in once and then reach the panel silently, like a browser. Cleared on **Sign out** via `/oauth/logout`. |
-| Minecraft / Microsoft account tokens | Prism Launcher's `accounts.json` | Prism handles these. PN Launcher only reads profile names and UUIDs, for display. |
+| Minecraft / Microsoft account tokens | Prism Launcher's `accounts.json` | Prism handles Microsoft sign-in and owns these. PN Launcher reads profile names and UUIDs for display. For **skin and cape changes only**, it reads that account's short-lived Minecraft access token (valid about 24 h) and sends it in one request to Mojang's official `api.minecraftservices.com`. The token never reaches the UI and is never logged or copied. |
 
 What is **never** stored or shipped:
 
 - No **client secret**. The launcher is a *public client* (type "Browser or mobile app") and uses PKCE (S256).
 - No **Pterodactyl API key** (`ptlc_…`). Panel access uses the session the panel creates after Planet Nation SSO.
+- No **CurseForge API key**. CurseForge requests go through Planet Nation's relay on the panel (`/api/launcher/curseforge/*`, see `panel-addon/`). It keeps the key server-side and only answers requests carrying a valid Planet Nation access token. Modrinth needs no key.
 - No passwords. People type them only on planetnation.org.
 
 ## Sign-in flow

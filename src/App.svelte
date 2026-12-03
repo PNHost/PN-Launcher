@@ -13,10 +13,12 @@
   import Servers from "./pages/Servers.svelte";
   import Hosting from "./pages/Hosting.svelte";
   import Settings from "./pages/Settings.svelte";
+  import Skins from "./pages/Skins.svelte";
+  import Modal from "./components/Modal.svelte";
 
   app.boot();
 
-  const pages = { home: Home, instances: Instances, browse: Browse, servers: Servers, hosting: Hosting, settings: Settings };
+  const pages = { home: Home, instances: Instances, browse: Browse, servers: Servers, hosting: Hosting, skins: Skins, settings: Settings };
   const Current = $derived(pages[app.page]);
 </script>
 
@@ -44,6 +46,17 @@
   {/if}
 </div>
 <Toasts />
+
+{#if app.confirm}
+  {@const c = app.confirm}
+  <Modal title={c.title} width={440} onclose={() => (app.confirm = null)}>
+    <p class="muted" style="line-height:1.6">{c.text}</p>
+    {#snippet footer()}
+      <button class="btn ghost" onclick={() => (app.confirm = null)}>Cancel</button>
+      <button class="btn {c.danger ? 'danger' : 'primary'}" onclick={() => { app.confirm = null; c.run(); }}>{c.ok}</button>
+    {/snippet}
+  </Modal>
+{/if}
 
 <style>
   .shell { position: relative; z-index: 1; height: 100%; display: flex; flex-direction: column; }

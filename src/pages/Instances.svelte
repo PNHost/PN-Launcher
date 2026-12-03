@@ -7,6 +7,7 @@
   import Icon from "../components/Icon.svelte";
   import Modal from "../components/Modal.svelte";
   import CreateInstance from "../components/CreateInstance.svelte";
+  import PlayButton from "../components/PlayButton.svelte";
 
   let creating = $state(false);
   let query = $state("");
@@ -111,7 +112,7 @@
     {:else}
       <div class="grid inst-grid">
         {#each shown as inst, i (inst.id)}
-          <div class="inst card hover" class:sel={selected?.id === inst.id} animate:flip={{ duration: 350 }} in:fly={{ y: 16, duration: 420, delay: Math.min(i, 10) * 40 }}>
+          <div class="inst card hover" class:sel={selected?.id === inst.id} class:live={app.games[inst.id] === "running"} animate:flip={{ duration: 350 }} in:fly={{ y: 16, duration: 420, delay: Math.min(i, 10) * 40 }}>
             <button class="cover" style="--h:{hue(inst.name)}" onclick={() => (selected = inst)} aria-label="Details for {inst.name}">
               <span class="letter">{inst.name[0]?.toUpperCase()}</span>
               {#if inst.loader}<span class="chip loader">{LOADER_LABEL[inst.loader]}</span>{/if}
@@ -136,7 +137,7 @@
               <div class="row foot">
                 <span class="dim small">{inst.last_launch ? ago(inst.last_launch) : duration(inst.total_played)}</span>
                 <span class="spacer"></span>
-                <button class="btn play sm" onclick={() => app.launch(inst)}><Icon name="play" size={14} fill /> Play</button>
+                <PlayButton {inst} size="sm" />
               </div>
             </div>
           </div>
@@ -156,7 +157,7 @@
           <span class="chip">{s.mc_version}</span>
           <span class="chip accent">{s.loader ? `${LOADER_LABEL[s.loader]} ${s.loader_version ?? ""}` : "Vanilla"}</span>
         </div>
-        <button class="btn play" style="margin-top:12px;width:100%" onclick={() => app.launch(s)}><Icon name="play" size={16} fill /> Play</button>
+        <div class="sideplay"><PlayButton inst={s} /></div>
       </div>
       <div class="seg tabs">
         <button class:on={tab === "mods"} onclick={() => (tab = "mods")}>Mods</button>
@@ -236,6 +237,8 @@
   .side-head .close { position: absolute; top: 8px; right: 8px; }
   .letter.big { font-size: 52px; }
   .tabs { width: 100%; }
+  .sideplay { margin-top: 12px; display: flex; justify-content: center; }
+  .inst.live { border-color: rgba(61, 220, 151, 0.45); box-shadow: 0 0 0 1px rgba(61, 220, 151, 0.25), 0 12px 40px rgba(61, 220, 151, 0.12); }
   .tabs button { flex: 1; }
   .files { flex: 1; display: flex; flex-direction: column; gap: 6px; min-height: 120px; }
   .frow { display: flex; align-items: center; gap: 10px; padding: 8px 6px 8px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); font-size: 13px; }

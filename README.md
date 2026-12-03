@@ -12,9 +12,12 @@
 |---|---|
 | **Log in with Planet Nation** | OAuth 2.0 / OpenID Connect with PKCE. No password, client secret or API key is ever stored in the launcher. |
 | **Every Java Edition version** | Releases, snapshots, Beta, Alpha and experiments, with Fabric, Quilt, Forge or NeoForge. |
-| **Planet Nation content** | Browse and install modpacks, mods, shaders and resource packs from the Planet Nation directories in one click. |
+| **Planet Nation, Modrinth & CurseForge** | Browse and install modpacks, mods, shaders and resource packs from all three in one place. The right file for your instance's version and loader is picked automatically, and required dependencies come along. CurseForge goes through Planet Nation, so no API key ships in the launcher. |
+| **Multiple Minecraft accounts** | Switch which Microsoft account you play as from the sidebar. |
+| **Skins & capes** | Upload a skin, switch classic/slim arms, wear any skin from the Planet Nation Skin Library, and choose which cape to show, all without leaving the launcher. |
 | **Server List** | Search the Planet Nation server list, then **Join**. The launcher matches or creates an instance for the server's version, or installs a modpack, and connects you. You can also list your own server. |
 | **Game Hosting** | Start, stop and restart your Planet Nation game servers, see live CPU, RAM and disk, use the live console, browse and download files, and make backups. You connect through the panel's own Planet Nation SSO. |
+| **Live game state** | Instances show **Starting… → Running**, with a Stop button. Joining a server while that instance is already open offers to restart and join. |
 | **Modern UI** | Dark, glassy design with page transitions, animated backgrounds, skeleton loading and micro-interactions. |
 
 ## How it fits together
@@ -60,6 +63,7 @@ Before the first real sign-in, register the launcher with Planet Nation. See [do
 - [Security model](docs/SECURITY.md): what is and isn't stored, and why.
 - [Architecture](docs/ARCHITECTURE.md): modules, IPC commands, data flow.
 - [Building & releasing](docs/BUILDING.md): bundling Prism, CI, installers.
+- [Panel add-on](panel-addon/README.md): the CurseForge relay installed on the game panel.
 - [Panel SSO](docs/PANEL-SSO.md): installing and checking Planet Nation sign-in on the game panel.
 - [Planet Nation APIs used](docs/API.md)
 

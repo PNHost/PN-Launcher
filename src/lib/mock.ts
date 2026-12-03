@@ -2,6 +2,16 @@
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let signedIn = false;
+let activeCape: string | null = "c1";
+const running = new Set<string>();
+const listeners: Record<string, ((p: any) => void)[]> = {};
+export function mockListen(event: string, cb: (p: any) => void) {
+  (listeners[event] ??= []).push(cb);
+  return () => { listeners[event] = listeners[event].filter((x) => x !== cb); };
+}
+function emitMock(event: string, payload: unknown) {
+  for (const cb of listeners[event] ?? []) cb(payload);
+}
 let panel = false;
 const instances = [
   { id: "survival-1-21", name: "Survival 1.21.4", mc_version: "1.21.4", icon_key: "grass", last_launch: Date.now() - 3600e3, total_played: 182340, path: "/demo/survival" },
@@ -38,7 +48,33 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
     case "prism_info":
       return { found: true, kind: "flatpak", path: "org.prismlauncher.PrismLauncher", data_dir: "~/.local/share/PNLauncher/prism" };
     case "mc_accounts":
-      return [{ name: "Jedijon", uuid: "853c80ef3c3749fdaa49938b674adae6", type: "MSA", active: true }];
+      return [
+        { name: "Jedijon", uuid: "853c80ef3c3749fdaa49938b674adae6", type: "MSA", active: true, session_valid: true },
+        { name: "jeb_", uuid: "853c80ef3c3749fdaa49938b674adae7", type: "MSA", active: false, session_valid: true },
+      ];
+    case "mc_profile":
+    case "mc_skin_upload":
+    case "mc_skin_url":
+    case "mc_skin_reset":
+    case "mc_cape":
+      if (cmd !== "mc_profile") await wait(700);
+      if (cmd === "mc_cape") activeCape = args.capeId ?? null;
+      return {
+        id: args.uuid, name: "Jedijon",
+        skins: [{ id: "s1", state: "ACTIVE", url: "https://planetnation.org/api/skin/skin/jeb_.png", variant: "CLASSIC" }],
+        capes: [
+          { id: "c1", state: activeCape === "c1" ? "ACTIVE" : "INACTIVE", url: "https://planetnation.org/api/skin/cape/jeb_.png", alias: "Migrator" },
+          { id: "c2", state: activeCape === "c2" ? "ACTIVE" : "INACTIVE", url: "https://planetnation.org/api/skin/cape/jeb_.png", alias: "Vanilla" },
+        ],
+      };
+    case "running_instances":
+      return [...running];
+    case "stop_instance":
+      running.delete(args.id);
+      setTimeout(() => emitMock("game-state", { id: args.id, state: "stopped" }), 600);
+      return null;
+    case "cf_request":
+      throw new Error("CurseForge isn't available yet — the Planet Nation relay isn't installed.");
     case "mc_versions":
       return versions;
     case "loader_versions":
@@ -83,10 +119,14 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
       if (p.includes("/backups")) return { data: [{ attributes: { uuid: "b1", name: "Nightly backup", bytes: 1.2e9, created_at: new Date().toISOString(), completed_at: new Date().toISOString(), is_successful: true } }] };
       return { data: [] };
     }
+    case "launch_instance":
+      if (running.has(args.id) && !args.restart) throw new Error("ALREADY_RUNNING");
+      setTimeout(() => emitMock("game-state", { id: args.id, state: "launching" }), 10);
+      setTimeout(() => { running.add(args.id); emitMock("game-state", { id: args.id, state: "running" }); }, 2500);
+      return null;
     case "console_open":
     case "console_send":
     case "console_close":
-    case "launch_instance":
     case "open_prism":
     case "open_instance_folder":
     case "rename_instance":

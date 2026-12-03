@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, type Page } from "../lib/app.svelte";
   import Icon from "./Icon.svelte";
+  import AccountSwitcher from "./AccountSwitcher.svelte";
 
   const items: { id: Page; label: string; icon: string }[] = [
     { id: "home", label: "Home", icon: "home" },
@@ -8,6 +9,7 @@
     { id: "browse", label: "Browse", icon: "browse" },
     { id: "servers", label: "Servers", icon: "servers" },
     { id: "hosting", label: "Hosting", icon: "hosting" },
+    { id: "skins", label: "Skins", icon: "user" },
   ];
   const idx = $derived(items.findIndex((i) => i.id === app.page));
   const name = $derived(app.user?.preferred_username ?? "Explorer");
@@ -36,6 +38,7 @@
 
   <div class="spacer"></div>
 
+  <AccountSwitcher />
   <button class="me" class:on={app.page === "settings"} onclick={() => app.go("settings")}>
     <div class="avatar">{name.slice(0, 1).toUpperCase()}</div>
     <div class="who">

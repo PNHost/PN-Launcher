@@ -24,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' https: data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost https://planetnation.org https://*.planetnation.org; frame-src https://planetnation.org; font-src 'self' data:"
+      "csp": "default-src 'self'; img-src 'self' https: data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost https://planetnation.org https://*.planetnation.org https://api.modrinth.com; frame-src https://planetnation.org; font-src 'self' data:"
     }
   },
   "bundle": {

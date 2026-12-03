@@ -1,7 +1,8 @@
 // Global reactive app state (Svelte 5 runes).
-import { api, on, openUrl, type DownloadProgress, type Instance, type McVersion, type PnUser } from "./bridge";
+import { api, on, openUrl, type DownloadProgress, type Instance, type McAccount, type McVersion, type PnUser } from "./bridge";
 
-export type Page = "home" | "instances" | "browse" | "servers" | "hosting" | "settings";
+export type Page = "home" | "instances" | "browse" | "servers" | "hosting" | "skins" | "settings";
+export type GameState = "launching" | "running";
 
 export interface Toast {
   id: number;
@@ -10,6 +11,23 @@ export interface Toast {
   action?: { label: string; run: () => void };
 }
 
+export interface Confirm {
+  title: string;
+  text: string;
+  ok: string;
+  danger?: boolean;
+  run: () => void;
+}
+
+const store = {
+  get(k: string) {
+    try { return localStorage.getItem(k); } catch { return null; }
+  },
+  set(k: string, v: string | null) {
+    try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {}
+  },
+};
+
 class AppState {
   page = $state<Page>("home");
   user = $state<PnUser | null>(null);
@@ -17,12 +35,23 @@ class AppState {
   instances = $state<Instance[]>([]);
   versions = $state<McVersion[]>([]);
   toasts = $state<Toast[]>([]);
+  confirm = $state<Confirm | null>(null);
   downloads = $state<Record<string, DownloadProgress>>({});
+  /** Per-instance game state; absent = not running. */
+  games = $state<Record<string, GameState>>({});
+  /** Minecraft accounts from Prism and the one chosen for playing. */
+  accounts = $state<McAccount[]>([]);
+  accountName = $state<string | null>(store.get("pn.account"));
   /** Instance preselected when jumping from an instance to Browse. */
   targetInstance = $state<string | null>(null);
   browseKind = $state<"modpacks" | "mods" | "shaders" | "resourcepacks">("modpacks");
 
   private nextId = 1;
+  private launchTimers: Record<string, ReturnType<typeof setTimeout>> = {};
+
+  get account(): McAccount | null {
+    return this.accounts.find((a) => a.name === this.accountName) ?? this.accounts.find((a) => a.active) ?? this.accounts[0] ?? null;
+  }
 
   go(p: Page) {
     this.page = p;
@@ -57,6 +86,19 @@ class AppState {
     }
   }
 
+  async refreshAccounts() {
+    try {
+      this.accounts = await api.mcAccounts();
+    } catch {
+      this.accounts = [];
+    }
+  }
+
+  selectAccount(name: string) {
+    this.accountName = name;
+    store.set("pn.account", name);
+  }
+
   async loadVersions() {
     if (this.versions.length) return this.versions;
     try {
@@ -67,15 +109,29 @@ class AppState {
     return this.versions;
   }
 
+  private setGame(id: string, s: GameState | null) {
+    clearTimeout(this.launchTimers[id]);
+    if (s) this.games[id] = s;
+    else delete this.games[id];
+  }
+
   async boot() {
     on<DownloadProgress>("download-progress", (p) => {
       this.downloads[p.job] = p;
       if (p.stage === "done" || p.stage === "error" || p.stage === "prism")
         setTimeout(() => delete this.downloads[p.job], 2500);
     });
-    on<{ id: string; state: string }>("game-state", (g) => {
-      if (g.state === "launching") this.toast("Starting Minecraft…", "info");
-      if (g.state === "handed-off") this.refreshInstances();
+    on<{ id: string; state: string; detail?: string }>("game-state", (g) => {
+      if (g.state === "running") {
+        const was = this.games[g.id];
+        this.setGame(g.id, "running");
+        if (was !== "running") this.toast(`${this.nameOf(g.id)} is running`, "success");
+      } else if (g.state === "launching") {
+        if (this.games[g.id] !== "running") this.setGame(g.id, "launching");
+      } else if (g.state === "stopped") {
+        this.setGame(g.id, null);
+        this.refreshInstances();
+      }
     });
     try {
       this.user = await api.restore();
@@ -83,7 +139,15 @@ class AppState {
       this.error(e);
     }
     this.booting = false;
-    if (this.user) this.refreshInstances();
+    if (this.user) {
+      this.refreshInstances();
+      this.refreshAccounts();
+      api.running().then((ids) => ids.forEach((id) => this.setGame(id, "running"))).catch(() => {});
+    }
+  }
+
+  private nameOf(id: string) {
+    return this.instances.find((i) => i.id === id)?.name ?? "Minecraft";
   }
 
   async login() {
@@ -91,6 +155,7 @@ class AppState {
       this.user = await api.login();
       this.toast(`Welcome, ${this.user.preferred_username ?? "explorer"}!`, "success");
       this.refreshInstances();
+      this.refreshAccounts();
     } catch (e) {
       this.error(e);
     }
@@ -102,13 +167,51 @@ class AppState {
     this.page = "home";
   }
 
-  async launch(inst: Instance, server?: string) {
+  /** Launch an instance, optionally joining a server. Handles "already running". */
+  async launch(inst: Instance, server?: string, restart = false) {
+    const profile = this.accounts.length > 1 ? (this.account?.name ?? null) : null;
     try {
-      await api.launch(inst.id, server);
+      await api.launch(inst.id, { server, profile, restart });
+      if (this.games[inst.id] !== "running") this.setGame(inst.id, "launching");
+      // If the game never shows up (e.g. sign-in needed in Prism), fall back to "Play".
+      this.launchTimers[inst.id] = setTimeout(() => {
+        if (this.games[inst.id] === "launching") delete this.games[inst.id];
+      }, 4 * 60_000);
       this.toast(server ? `Launching ${inst.name} → ${server}` : `Launching ${inst.name}`, "success");
     } catch (e) {
+      if (String(e).includes("ALREADY_RUNNING")) {
+        this.setGame(inst.id, "running");
+        if (server) {
+          this.confirm = {
+            title: `${inst.name} is already running`,
+            text: `Restart the game and join ${server}? Anything not saved in your current world since the last autosave may be lost.`,
+            ok: "Restart & join",
+            run: () => this.launch(inst, server, true),
+          };
+        } else {
+          this.toast(`${inst.name} is already running.`, "info");
+        }
+        return;
+      }
       this.error(e);
     }
+  }
+
+  stop(inst: Instance) {
+    this.confirm = {
+      title: `Stop ${inst.name}?`,
+      text: "This closes the game straight away, like closing its window. Progress since the last autosave may be lost.",
+      ok: "Stop game",
+      danger: true,
+      run: async () => {
+        try {
+          await api.stop(inst.id);
+          this.toast(`Stopping ${inst.name}…`, "info");
+        } catch (e) {
+          this.error(e);
+        }
+      },
+    };
   }
 }
 
