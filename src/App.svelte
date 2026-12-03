@@ -56,6 +56,7 @@
     <p class="muted" style="line-height:1.6">{c.text}</p>
     {#snippet footer()}
       <button class="btn ghost" onclick={() => (app.confirm = null)}>Cancel</button>
+      {#if c.alt}<button class="btn primary" onclick={() => { const run = c.alt!.run; app.confirm = null; run(); }}>{c.alt.label}</button>{/if}
       <button class="btn {c.danger ? 'danger' : 'primary'}" onclick={() => { const run = c.run; app.confirm = null; run(); }}>{c.ok}</button>
     {/snippet}
   </Modal>

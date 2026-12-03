@@ -11,7 +11,7 @@
   import { compact, bytes, ago, markdown, sanitize, LOADER_LABEL } from "../lib/format";
   import Icon from "./Icon.svelte";
 
-  let { inst, kind, installed, onclose, ondone, world = null }: {
+  let { inst, kind, installed, onclose, ondone, world = null, initialQuery = "" }: {
     inst: Instance;
     kind: ContentKind;
     installed: ContentFile[];
@@ -19,6 +19,8 @@
     ondone: () => void;
     /** For datapacks: the world they go into. */
     world?: string | null;
+    /** Start with this search (e.g. a missing dependency's id). */
+    initialQuery?: string;
   } = $props();
 
   const KIND_LABEL: Record<ContentKind, string> = { mods: "mods", resourcepacks: "resource packs", shaders: "shaders", modpacks: "modpacks", maps: "maps", schematics: "schematics", datapacks: "datapacks" };
@@ -33,7 +35,7 @@
 
   let sourceId = $state<SourceId>(untrack(() => TABS[0]?.id ?? "planetnation"));
   const source = $derived(SOURCES[sourceId]);
-  let q = $state("");
+  let q = $state(untrack(() => initialQuery));
   let sort = $state("");
   // Maps and schematics usually work on newer Minecraft, so show every version by default.
   let anyVersion = $state(untrack(() => kind === "maps" || kind === "schematics"));
@@ -114,7 +116,10 @@
       const chosen = pickList
         .filter((p) => p.versions && p.chosen)
         .map((p) => ({ item: p.item, version: p.versions!.find((v) => v.id === p.chosen)! }));
-      entries = await plan(kind, chosen, inst, installedKeys);
+      const installedNames = Object.fromEntries(
+        installed.filter((f) => f.meta?.provider && f.meta.project_id).map((f) => [`${f.meta!.provider}:${f.meta!.project_id}`, f.meta!.name ?? f.file]),
+      );
+      entries = await plan(kind, chosen, inst, installedKeys, installedNames);
       // Replace an older copy of the same project already in the instance.
       for (const e of entries) {
         const old = installed.find((f) => f.meta?.provider === e.item.source && f.meta?.project_id === e.item.id);
@@ -265,6 +270,7 @@
           <img src={e.item.icon_url || "/logo.png"} alt="" />
           <div class="rmeta static">
             <div class="row" style="gap:8px"><b class="clamp-1">{e.item.title}</b>{#if e.dependency}<span class="chip amber">Required library</span>{/if}{#if e.meta?.replaces}<span class="chip accent">Replaces current</span>{/if}</div>
+            {#if e.conflicts?.length}<div class="clash"><Icon name="x" size={12} /> Not compatible with {e.conflicts.join(", ")} — its author says they don't work together.</div>{/if}
             <div class="dim small">{e.version.number ?? e.version.name}{e.version.size ? ` · ${bytes(e.version.size)}` : ""}{e.version.date ? ` · ${ago(e.version.date)}` : ""} · {ALL_TABS.find((t) => t.id === e.item.source)?.label}</div>
           </div>
           <div class="ract">
@@ -274,7 +280,11 @@
       {/each}
     </div>
     <footer>
-      <span class="dim small">{entries.filter((e) => e.dependency).length} required {entries.filter((e) => e.dependency).length === 1 ? "library" : "libraries"} added</span>
+      {#if entries.some((e) => e.conflicts?.length)}
+        <span class="clash">{entries.filter((e) => e.conflicts?.length).length} incompatible — remove it with ✕, or install anyway</span>
+      {:else}
+        <span class="dim small">{entries.filter((e) => e.dependency).length} required {entries.filter((e) => e.dependency).length === 1 ? "library" : "libraries"} added · no known conflicts</span>
+      {/if}
       <span class="spacer"></span>
       {#if step === "review"}
         <button class="btn ghost" onclick={() => (step = "browse")}><Icon name="left" size={14} /> Back</button>
@@ -330,6 +340,7 @@
   .ract { display: flex; align-items: center; gap: 8px; flex: none; }
   .vsel { width: 210px; height: 30px; font-size: 12px; }
   .btn.selected { background: color-mix(in srgb, var(--src) 22%, transparent); border-color: color-mix(in srgb, var(--src) 55%, transparent); }
+  .clash { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 12px; font-weight: 600; color: #fca5a5; }
   footer { display: flex; align-items: center; gap: 10px; padding: 12px 22px; border-top: 1px solid var(--border); background: rgba(0, 0, 0, 0.2); }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; overflow: hidden; max-height: 54px; }
   .chip .x { border: 0; background: none; color: inherit; cursor: pointer; display: grid; place-items: center; padding: 0 0 0 2px; }

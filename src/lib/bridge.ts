@@ -106,6 +106,17 @@ export interface InstanceSettings {
 }
 export interface GlobalSettings { min_mem: number; max_mem: number; jvm_args: string; width: number; height: number; maximized: boolean; system_mem: number }
 
+export interface CompatIssue {
+  severity: "error" | "warning";
+  kind: "missing" | "version" | "breaks" | "conflicts" | "duplicate" | "loader" | "minecraft" | "unknown";
+  file: string;
+  mod_name: string;
+  message: string;
+  needs?: string | null;
+  other_file?: string | null;
+}
+export interface CompatReport { checked: number; mods: { file: string; id: string; name: string; version: string; loader: string }[]; issues: CompatIssue[] }
+
 export interface PrismInfo {
   found: boolean;
   kind?: string;
@@ -163,6 +174,7 @@ export const api = {
   deleteInstance: (id: string) => call<void>("delete_instance", { id }),
   openInstanceFolder: (id: string) => call<void>("open_instance_folder", { id }),
   instanceContent: (id: string, kind: string) => call<ContentFile[]>("list_instance_content", { id, kind }),
+  checkMods: (id: string) => call<CompatReport>("check_mods", { id }),
   toggleContent: (id: string, kind: string, file: string, enabled: boolean) =>
     call<string>("toggle_instance_content", { id, kind, file, enabled }),
   removeContent: (id: string, kind: string, file: string) => call<void>("remove_instance_content", { id, kind, file }),

@@ -53,6 +53,7 @@ src-tauri/
 
 - **Download into an instance** (Instances → an instance → *Download mods/resource packs/shaders*): results are filtered to the instance's Minecraft version and loader. You pick a version per project and queue several, then **Review & install** adds required dependencies the instance doesn't already have.
 - **Metadata:** each Modrinth/CurseForge install writes `<folder>/.index/<slug>.pw.toml` in Prism's packwiz format (`[update.modrinth] mod-id/version` or `[update.curseforge] project-id/file-id`, plus a SHA-512/SHA-1 hash). Prism and PN Launcher both read these, so names, sources and updates work in either app.
+- **Compatibility:** `check_mods` reads `fabric.mod.json`, `quilt.mod.json` and `META-INF/(neoforge.)mods.toml` from every enabled jar, including jar-in-jar mods (`META-INF/jars`, `META-INF/jarjar`). It evaluates the declared ranges: Fabric/Quilt semver predicates and Forge's Maven ranges, against the instance's Minecraft and loader versions and the other mods. It runs automatically on the Mods tab, after installs, and before Play. When planning an install, Modrinth `incompatible` and CurseForge relation type 5 are checked against the instance and the other selections.
 - **Updates:** Modrinth uses `POST /v2/version_files/update` (by file hash, one request). CurseForge checks the newest matching file per project through the Planet Nation relay. **Update all** replaces the old file and its metadata.
 - **Modpacks:** Modrinth `.mrpack` packs install natively. CurseForge and other formats go to Prism's importer. You can choose the modpack version before installing.
 
@@ -73,6 +74,7 @@ src-tauri/
 | `cf_request` | CurseForge via the Planet Nation relay |
 | `msa_start`, `msa_cancel`, `msa_remove`, `msa_set_default`, `msa_refresh` | Microsoft accounts (device-code sign-in); progress arrives on `msa-progress` |
 | `install_map`, `install_schematic`, `list_schematics`, `remove_schematic`, `install_datapack`, `list_datapacks`, `remove_datapack` | Maps, schematics and per-world datapacks |
+| `check_mods` | Mod compatibility report (missing/version/breaks/conflicts/duplicate/loader/minecraft) |
 | `upload_log` | Share a log or crash report to Planet Nation Pastebin (redacted, gzipped, no API key) |
 | `game_log`, `list_logs`, `read_log` | Built-in game console (live `logs/latest.log`), old logs and crash reports |
 | `list_worlds`, `list_screenshots`, `delete_screenshot`, `open_game_folder` | Worlds, screenshots, folders |

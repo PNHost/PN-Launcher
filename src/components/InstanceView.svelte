@@ -15,6 +15,7 @@
   import GameConsole from "./GameConsole.svelte";
   import InstanceSettings from "./InstanceSettings.svelte";
   import InstanceIcon from "./InstanceIcon.svelte";
+  import CompatReport from "./CompatReport.svelte";
   import { fileUrl, type World, type Screenshot } from "../lib/bridge";
 
   let { inst, onback, initialTab = "content", openCrash = null }: {
@@ -122,6 +123,7 @@
   let files = $state<ContentFile[] | null>(null);
   let filter = $state("");
   let browsing = $state(false);
+  let browseQuery = $state("");
   let checking = $state(false);
   let updates = $state<Record<string, UpdateInfo>>({});
   let updating = $state<Set<string>>(new Set());
@@ -321,7 +323,7 @@
     {#if updCount}
       <button class="btn primary" transition:fly={{ x: 10, duration: 200 }} onclick={updateAll}><Icon name="download" size={15} /> Update all ({updCount})</button>
     {/if}
-    <button class="btn play" onclick={() => (browsing = true)}><Icon name="plus" size={15} /> Download {current.label.toLowerCase()}</button>
+    <button class="btn play" onclick={() => { browseQuery = ""; browsing = true; }}><Icon name="plus" size={15} /> Download {current.label.toLowerCase()}</button>
   </div>
 
   {#if running}<div class="note"><Icon name="sparkles" size={14} /> The game is running — changes apply the next time you start it.</div>{/if}
@@ -332,6 +334,10 @@
     <div class="note warn"><Icon name="key" size={14} /> This is a vanilla instance. Mods need Fabric, Quilt, Forge or NeoForge — create a modded instance to use them.</div>
   {/if}
 
+  {#if tab === "mods"}
+    <CompatReport inst={live} {files} onchanged={load} onsearch={(q) => { browseQuery = q; browsing = true; }} />
+  {/if}
+
   <div class="list">
     {#if files === null}
       {#each Array(5) as _}<div class="skeleton" style="height:58px;border-radius:12px"></div>{/each}
@@ -340,7 +346,7 @@
         <div class="big">📦</div>
         <h2>No {current.label.toLowerCase()} yet</h2>
         <p>Download them from Modrinth, CurseForge or Planet Nation — the right version for this instance is picked for you.</p>
-        <button class="btn play" onclick={() => (browsing = true)}><Icon name="plus" size={15} /> Download {current.label.toLowerCase()}</button>
+        <button class="btn play" onclick={() => { browseQuery = ""; browsing = true; }}><Icon name="plus" size={15} /> Download {current.label.toLowerCase()}</button>
       </div>
     {:else}
       <div class="lhead dim small"><span style="flex:1">{shown.length} {current.label.toLowerCase()}</span><span style="width:120px">Source</span><span style="width:70px">Size</span><span style="width:130px"></span></div>
@@ -387,7 +393,7 @@
 {/if}
 
 {#if browsing}
-  <ContentBrowser {inst} kind={current.kind} installed={files ?? []} onclose={() => (browsing = false)} ondone={load} />
+  <ContentBrowser {inst} kind={current.kind} installed={files ?? []} initialQuery={browseQuery} onclose={() => { browsing = false; browseQuery = ""; }} ondone={load} />
 {/if}
 
 {#if worldBrowse}

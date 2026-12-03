@@ -7,6 +7,7 @@ mod game;
 mod ini;
 mod index;
 mod minecraft;
+mod modcheck;
 mod msa;
 mod panel;
 mod prism;
@@ -61,6 +62,7 @@ pub fn run() {
             prism::list_instance_content,
             prism::remove_instance_content,
             prism::toggle_instance_content,
+            modcheck::check_mods,
             prism::launch_instance,
             prism::open_prism,
             // Planet Nation content

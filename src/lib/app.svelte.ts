@@ -17,6 +17,8 @@ export interface Confirm {
   ok: string;
   danger?: boolean;
   run: () => void;
+  /** Optional extra button (e.g. "Fix problems"). */
+  alt?: { label: string; run: () => void };
 }
 
 const store = {
@@ -185,8 +187,29 @@ class AppState {
     this.page = "home";
   }
 
-  /** Launch an instance, optionally joining a server. Handles "already running". */
-  async launch(inst: Instance, server?: string, restart = false) {
+  /** Launch an instance, optionally joining a server. Checks mods first, handles "already running". */
+  async launch(inst: Instance, server?: string, restart = false, skipCheck = false) {
+    if (inst.loader && !skipCheck && !restart && this.games[inst.id] !== "running") {
+      const report = await api.checkMods(inst.id).catch(() => null);
+      const errors = report?.issues.filter((i) => i.severity === "error") ?? [];
+      if (errors.length) {
+        this.confirm = {
+          title: `${errors.length} mod problem${errors.length === 1 ? "" : "s"} in ${inst.name}`,
+          text: `${errors.slice(0, 3).map((e) => e.message).join(" ")}${errors.length > 3 ? ` …and ${errors.length - 3} more.` : ""} The game will probably fail to start.`,
+          ok: "Play anyway",
+          danger: true,
+          run: () => this.launch(inst, server, restart, true),
+          alt: {
+            label: "Fix problems",
+            run: () => {
+              this.openInstance = { id: inst.id, tab: "content" };
+              this.go("instances");
+            },
+          },
+        };
+        return;
+      }
+    }
     const profile = this.accounts.length > 1 ? (this.account?.name ?? null) : null;
     try {
       await api.launch(inst.id, { server, profile, restart });

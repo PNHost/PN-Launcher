@@ -174,6 +174,17 @@
       }
       const deps = entries.length - 1;
       app.toast(`Installed ${it.title} ${v.number ?? ""} into ${inst.name}${deps > 0 ? ` (+${deps} required ${deps === 1 ? "library" : "libraries"})` : ""}`, "success");
+      if (kind === "mods") {
+        const clash = entries.find((e) => e.conflicts?.length);
+        const report = await api.checkMods(inst.id).catch(() => null);
+        const errs = report?.issues.filter((i) => i.severity === "error") ?? [];
+        if (errs.length || clash) {
+          app.toast(clash ? `${it.title} isn't compatible with ${clash.conflicts!.join(", ")}.` : `${inst.name} now has ${errs.length} mod problem${errs.length === 1 ? "" : "s"}: ${errs[0].message}`, "error", {
+            label: "Fix",
+            run: () => { app.openInstance = { id: inst.id, tab: "content" }; app.go("instances"); },
+          });
+        }
+      }
     } catch (e) {
       app.error(e);
     } finally {

@@ -119,6 +119,8 @@ class CurseForgeController extends Controller
                 'download_url' => $f['downloadUrl'] ?? null,
                 // relationType 3 = required dependency
                 'dependencies' => array_values(array_map(fn ($d) => $d['modId'], array_filter($f['dependencies'] ?? [], fn ($d) => ($d['relationType'] ?? 0) === 3))),
+                // relationType 5 = incompatible
+                'incompatible' => array_values(array_map(fn ($d) => $d['modId'], array_filter($f['dependencies'] ?? [], fn ($d) => ($d['relationType'] ?? 0) === 5))),
             ], $files)];
         });
     }

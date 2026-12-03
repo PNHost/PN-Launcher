@@ -32,6 +32,8 @@ export interface Version {
   size?: number;
   /** Required dependency project ids. */
   deps: string[];
+  /** Project ids this file says it can't run with. */
+  incompatible?: string[];
 }
 
 export interface ContentMeta {
@@ -54,6 +56,8 @@ export interface PlanEntry {
   meta: ContentMeta | null;
   /** Pulled in as a required dependency of another entry. */
   dependency: boolean;
+  /** Names of installed or selected mods this entry says it's incompatible with. */
+  conflicts?: string[];
 }
 
 export interface SearchParams {
@@ -209,6 +213,7 @@ const modrinth: Source = {
         filename: f?.filename,
         size: f?.size,
         deps: (v.dependencies ?? []).filter((d: any) => d.dependency_type === "required" && d.project_id).map((d: any) => d.project_id),
+        incompatible: (v.dependencies ?? []).filter((d: any) => d.dependency_type === "incompatible" && d.project_id).map((d: any) => d.project_id),
       };
     });
   },
@@ -262,6 +267,7 @@ const curseforge: Source = {
       filename: f.file_name,
       size: f.size,
       deps: (f.dependencies ?? []).map(String),
+      incompatible: (f.incompatible ?? []).map(String),
     }));
   },
   async project(id) {
@@ -302,6 +308,7 @@ export async function plan(
   picks: { item: Item; version: Version }[],
   inst: Instance,
   installedProjects: Set<string>,
+  installedNames: Record<string, string> = {},
 ): Promise<PlanEntry[]> {
   const out: PlanEntry[] = [];
   const seen = new Set<string>(picks.map((p) => `${p.item.source}:${p.item.id}`));
@@ -329,6 +336,14 @@ export async function plan(
         // A dependency that can't be resolved shouldn't block the rest.
       }
     }
+  }
+  // Cross-check declared incompatibilities against the instance and the rest of the plan.
+  const names: Record<string, string> = { ...installedNames };
+  for (const e of out) names[`${e.item.source}:${e.item.id}`] = e.item.title;
+  const present = new Set([...installedProjects, ...out.map((e) => `${e.item.source}:${e.item.id}`)]);
+  for (const e of out) {
+    const hits = (e.version.incompatible ?? []).map((p) => `${e.item.source}:${p}`).filter((k) => present.has(k));
+    if (hits.length) e.conflicts = hits.map((k) => names[k] ?? k.split(":")[1]);
   }
   return out;
 }

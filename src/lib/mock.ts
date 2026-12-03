@@ -106,6 +106,19 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
       setTimeout(() => emitMock("msa-progress", { stage: "xbox", message: "" }), 3000);
       setTimeout(() => emitMock("msa-progress", { stage: "minecraft", message: "" }), 4200);
       return { user_code: "C4CBNK6B", verification_uri: "https://www.microsoft.com/link", expires_in: 900 };
+    case "check_mods":
+      await wait(400);
+      return args.id === "fabric-opti"
+        ? {
+            checked: 4,
+            mods: [],
+            issues: [
+              { severity: "error", kind: "missing", file: "iris-fabric-1.8.8+mc1.21.4.jar", mod_name: "Iris", message: "Iris needs sodium (0.6.x), which isn't installed.", needs: "sodium" },
+              { severity: "error", kind: "loader", file: "jei-1.21.4-neoforge-20.0.0.4.jar", mod_name: "Just Enough Items", message: "Just Enough Items is a NeoForge mod and won't load in a Fabric instance." },
+              { severity: "error", kind: "duplicate", file: "modmenu-7.2.2.jar", mod_name: "Mod Menu", message: "Mod Menu is installed twice (modmenu-13.0.4.jar and modmenu-7.2.2.jar). Keep one.", other_file: "modmenu-13.0.4.jar" },
+            ],
+          }
+        : { checked: 2, mods: [], issues: [] };
     case "list_schematics":
       return [{ file: "Azure Plaza Tree.schem", folder: "config/worldedit/schematics", format: "schem", size: 8100, mod: "WorldEdit" }];
     case "list_datapacks":
