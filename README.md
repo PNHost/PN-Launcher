@@ -20,6 +20,7 @@
 | **Skins & capes** | Upload a skin, switch classic/slim arms, wear any skin from the Planet Nation Skin Library, and choose which cape to show, all without leaving the launcher. |
 | **Server List** | Search the Planet Nation server list, then **Join**. The launcher matches or creates an instance for the server's version, or installs a modpack, and connects you. You can also list your own server. |
 | **Game Hosting** | Start, stop and restart your Planet Nation game servers, see live CPU, RAM and disk, use the live console, browse and download files, and make backups. You connect through the panel's own Planet Nation SSO. |
+| **Servers on this PC** | Host a server on your own computer from the Hosting page (**This PC**): Vanilla, Paper, Purpur, Fabric, Quilt, Forge or NeoForge. Server software comes only from the official sources (Mojang, PaperMC, PurpurMC, FabricMC, QuiltMC, MinecraftForge, NeoForged), and the right Java is picked or downloaded from Eclipse Adoptium. Live console, CPU/RAM, `server.properties` editor, copy mods from an instance (client-only mods are left out), LAN address, and one-click **Play on this server**. |
 | **Live game state** | Instances show **Starting… → Running**, with a Stop button. Joining a server while that instance is already open offers to restart and join. |
 | **Modern UI** | Dark, glassy design with page transitions, animated backgrounds, skeleton loading and micro-interactions. |
 

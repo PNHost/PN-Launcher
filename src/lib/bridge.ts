@@ -152,6 +152,28 @@ export interface PanelStatus {
   account?: { username?: string; email?: string; admin?: boolean } | null;
 }
 
+export type ServerKind = "vanilla" | "paper" | "purpur" | "fabric" | "quilt" | "forge" | "neoforge";
+export interface LocalServer {
+  id: string;
+  name: string;
+  kind: ServerKind;
+  mc_version: string;
+  loader_version?: string | null;
+  memory_mb: number;
+  port: number;
+  java_major: number;
+  created: number;
+  launch: string;
+  path: string;
+  state: "installing" | "failed" | "stopped" | "starting" | "running" | "stopping";
+}
+export interface NewLocalServer {
+  name: string; kind: ServerKind; mc_version: string; loader_version?: string | null;
+  memory_mb: number; port: number; eula: boolean;
+  motd?: string; gamemode?: string; difficulty?: string; max_players?: number; online_mode?: boolean;
+}
+export interface LocalServerStats { state: string; memory: number; cpu: number; uptime: number }
+
 export interface DownloadProgress {
   job: string;
   label: string;
@@ -235,6 +257,23 @@ export const api = {
   msaRemove: (uuid: string) => call<void>("msa_remove", { uuid }),
   msaSetDefault: (uuid: string) => call<void>("msa_set_default", { uuid }),
   msaRefresh: (uuid: string) => call<void>("msa_refresh", { uuid }),
+
+  serverVersions: (kind: string) => call<string[]>("server_versions", { kind }),
+  localServers: () => call<LocalServer[]>("list_local_servers"),
+  createLocalServer: (spec: NewLocalServer) => call<LocalServer>("create_local_server", { spec }),
+  updateLocalServer: (id: string, name: string, memoryMb: number) => call<LocalServer>("update_local_server", { id, name, memoryMb }),
+  reinstallLocalServer: (id: string) => call<void>("reinstall_local_server", { id }),
+  deleteLocalServer: (id: string) => call<void>("delete_local_server", { id }),
+  openLocalServerFolder: (id: string, sub = "") => call<void>("open_local_server_folder", { id, sub }),
+  serverProperties: (id: string) => call<[string, string][]>("get_server_properties", { id }),
+  saveServerProperties: (id: string, values: Record<string, string>) => call<void>("save_server_properties", { id, values }),
+  copyModsToServer: (id: string, instance: string) => call<{ copied: string[]; skipped: string[] }>("copy_mods_to_server", { id, instance }),
+  startLocalServer: (id: string) => call<void>("start_local_server", { id }),
+  stopLocalServer: (id: string, force = false) => call<void>("stop_local_server", { id, force }),
+  localServerCommand: (id: string, command: string) => call<void>("local_server_command", { id, command }),
+  localServerLog: (id: string) => call<string[]>("local_server_log", { id }),
+  localServerStats: () => call<Record<string, LocalServerStats>>("local_server_stats"),
+  lanAddress: () => call<string | null>("lan_address"),
 
   panelStatus: () => call<PanelStatus>("panel_status"),
   panelConnect: () => call<PanelStatus["account"]>("panel_connect"),

@@ -6,6 +6,7 @@ mod extras;
 mod game;
 mod ini;
 mod index;
+mod localserver;
 mod minecraft;
 mod modcheck;
 mod msa;
@@ -93,7 +94,30 @@ pub fn run() {
             game::get_instance_settings,
             game::save_instance_settings,
             game::change_instance_version,
+            // Local servers (run on this computer)
+            localserver::server_versions,
+            localserver::create_local_server,
+            localserver::list_local_servers,
+            localserver::update_local_server,
+            localserver::reinstall_local_server,
+            localserver::delete_local_server,
+            localserver::open_local_server_folder,
+            localserver::get_server_properties,
+            localserver::save_server_properties,
+            localserver::copy_mods_to_server,
+            localserver::start_local_server,
+            localserver::stop_local_server,
+            localserver::local_server_command,
+            localserver::local_server_log,
+            localserver::local_server_stats,
+            localserver::lan_address,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running PN Launcher");
+        .build(tauri::generate_context!())
+        .expect("error while running PN Launcher")
+        .run(|_app, event| {
+            // Save and stop local servers before the launcher quits.
+            if let tauri::RunEvent::Exit = event {
+                localserver::stop_all_blocking();
+            }
+        });
 }

@@ -48,6 +48,13 @@ If the panel account uses two-factor authentication, the panel refuses Planet Na
 - File names are sanitized. Modpack (`.mrpack`) paths are checked against directory traversal, and every file's **SHA-1** is verified against the pack index.
 - If a "download" turns out to be a web page, it opens in the browser instead of being saved.
 
+## Servers on this PC
+
+- Server software is downloaded only from the official sources: `piston-meta.mojang.com` (Vanilla), `fill.papermc.io` (Paper), `api.purpurmc.org` (Purpur), `meta.fabricmc.net`, `meta.quiltmc.org`, `maven.minecraftforge.net` and `maven.neoforged.net`. Java comes from `api.adoptium.net` when no installed Java fits. None of these need an API key.
+- The Minecraft EULA must be accepted by you in the New server dialog before `eula.txt` is written.
+- Servers listen on the port you choose (all network interfaces, as Minecraft does). PN Launcher doesn't open router ports or change the firewall. Online mode is on by default.
+- When the launcher quits, every running server gets `stop` (so the world saves) and is killed only if it hasn't stopped within 25 seconds.
+
 ## Reporting
 
 Please report vulnerabilities privately to a Planet Nation admin.

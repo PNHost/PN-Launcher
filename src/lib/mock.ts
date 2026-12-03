@@ -32,6 +32,22 @@ const servers = [
   { attributes: { identifier: "5b2f10c3", name: "Creative Build Server", description: "Plots & WorldEdit", node: "Ord-1", status: null, limits: { memory: 4096, disk: 20480, cpu: 200 }, relationships: { allocations: { data: [{ attributes: { ip: "build.planetnation.org", ip_alias: null, port: 25566, is_default: true } }] } } } },
 ];
 
+const localServers: any[] = [
+  { id: "survival", name: "Survival with friends", kind: "paper", mc_version: "1.21.4", loader_version: "232", memory_mb: 4096, port: 25565, java_major: 21, created: Date.now() - 86400e3, launch: "jar:server.jar", path: "/demo/servers/survival", state: "stopped" },
+  { id: "modded", name: "Fabric test server", kind: "fabric", mc_version: "26.3", loader_version: "0.17.3", memory_mb: 6144, port: 25566, java_major: 25, created: Date.now() - 3600e3, launch: "jar:fabric-server-launch.jar", path: "/demo/servers/modded", state: "stopped" },
+];
+const localLogs: Record<string, string[]> = {};
+const localProps: Record<string, [string, string][]> = {};
+function mockLine(id: string, line: string) {
+  (localLogs[id] ??= []).push(line);
+  emitMock("local-server", { id, line });
+}
+function mockState(id: string, state: string) {
+  const s = localServers.find((x) => x.id === id);
+  if (s) s.state = state;
+  emitMock("local-server-state", { id, state });
+}
+
 export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> {
   await wait(250 + Math.random() * 300);
   switch (cmd) {
@@ -215,6 +231,70 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
       return null;
     case "toggle_instance_content":
       return args.enabled ? args.file.replace(/\.disabled$/, "") : `${args.file}.disabled`;
+    case "server_versions":
+      return args.kind === "paper" ? ["26.3", "26.2", "26.1.2", "1.21.11", "1.21.4", "1.20.6", "1.20.4", "1.19.4", "1.8.8"] : ["26.3", "1.21.4", "1.20.4", "1.19.4", "1.16.5"];
+    case "list_local_servers":
+      return localServers.map((x) => ({ ...x }));
+    case "create_local_server": {
+      const sv = { ...args.spec, id: args.spec.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), java_major: 21, created: Date.now(), launch: "", path: "/demo/servers/new", state: "installing" };
+      delete sv.eula;
+      localServers.unshift(sv);
+      (async () => {
+        mockState(sv.id, "installing");
+        for (const l of [`Setting up ${sv.kind} ${sv.mc_version}…`, "Using Java 21 at /usr/bin/java", "Downloading server.jar…"]) { await wait(700); mockLine(sv.id, l); }
+        sv.launch = "jar:server.jar";
+        mockLine(sv.id, "Server ready. Press Start to run it.");
+        mockState(sv.id, "stopped");
+      })();
+      return { ...sv };
+    }
+    case "update_local_server": {
+      const sv = localServers.find((x) => x.id === args.id);
+      Object.assign(sv, { name: args.name, memory_mb: args.memoryMb });
+      return { ...sv };
+    }
+    case "reinstall_local_server":
+      mockState(args.id, "installing");
+      setTimeout(() => mockState(args.id, "stopped"), 1500);
+      return null;
+    case "delete_local_server":
+      localServers.splice(localServers.findIndex((x) => x.id === args.id), 1);
+      return null;
+    case "open_local_server_folder":
+      return null;
+    case "get_server_properties":
+      return localProps[args.id] ?? [["server-port", "25565"], ["motd", "A Minecraft server"], ["max-players", "10"], ["online-mode", "true"], ["gamemode", "survival"], ["difficulty", "easy"], ["pvp", "true"], ["white-list", "false"], ["view-distance", "10"], ["level-seed", ""]];
+    case "save_server_properties":
+      localProps[args.id] = Object.entries(args.values) as [string, string][];
+      return null;
+    case "copy_mods_to_server":
+      return { copied: ["fabric-api-0.141.jar", "lithium.jar"], skipped: ["sodium.jar", "iris.jar"] };
+    case "start_local_server": {
+      const id = args.id;
+      localLogs[id] = [];
+      mockState(id, "starting");
+      (async () => {
+        for (const l of ["[Server thread/INFO]: Starting minecraft server version 1.21.4", "[Server thread/INFO]: Loading properties", "[Server thread/INFO]: Preparing level \"world\"", "[Server thread/INFO]: Preparing spawn area: 83%"]) { await wait(500); mockLine(id, l); }
+        mockLine(id, '[Server thread/INFO]: Done (4.211s)! For help, type "help"');
+        mockState(id, "running");
+      })();
+      return null;
+    }
+    case "stop_local_server":
+      mockState(args.id, "stopping");
+      mockLine(args.id, "[Server thread/INFO]: Stopping server");
+      setTimeout(() => { mockLine(args.id, "Server stopped."); mockState(args.id, "stopped"); }, 1200);
+      return null;
+    case "local_server_command":
+      mockLine(args.id, `> ${args.command}`);
+      if (args.command === "list") mockLine(args.id, "[Server thread/INFO]: There are 0 of a max of 10 players online:");
+      return null;
+    case "local_server_log":
+      return localLogs[args.id] ?? [];
+    case "local_server_stats":
+      return Object.fromEntries(localServers.filter((x) => ["starting", "running", "stopping"].includes(x.state)).map((x) => [x.id, { state: x.state, memory: 1.4e9 + Math.random() * 2e8, cpu: 4 + Math.random() * 8, uptime: 120 }]));
+    case "lan_address":
+      return "192.168.1.42";
     default:
       throw new Error(`mock: unknown command ${cmd}`);
   }

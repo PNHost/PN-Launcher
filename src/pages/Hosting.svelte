@@ -8,6 +8,7 @@
   import Icon from "../components/Icon.svelte";
   import Modal from "../components/Modal.svelte";
   import InstancePicker from "../components/InstancePicker.svelte";
+  import LocalServers from "../components/LocalServers.svelte";
 
   interface PServer {
     identifier: string;
@@ -21,6 +22,11 @@
   }
   interface Res { current_state: string; resources: { memory_bytes: number; cpu_absolute: number; disk_bytes: number; network_rx_bytes: number; network_tx_bytes: number; uptime: number } }
 
+  let mode = $state<"panel" | "local">((() => { try { return localStorage.getItem("hosting-mode") === "local" ? "local" : "panel"; } catch { return "panel"; } })());
+  function setMode(m: "panel" | "local") {
+    mode = m;
+    try { localStorage.setItem("hosting-mode", m); } catch {}
+  }
   let status = $state<PanelStatus | null>(null);
   let connecting = $state(false);
   let servers = $state<PServer[] | null>(null);
@@ -237,16 +243,22 @@
   <div class="page-head">
     <div>
       <h1>Game Hosting</h1>
-      <p class="muted">Control your Planet Nation game servers — signed in through your Planet Nation account, no API keys.</p>
+      <p class="muted">{mode === "panel" ? "Control your Planet Nation game servers — signed in through your Planet Nation account, no API keys." : "Run Minecraft servers on this computer — server software straight from the official sources."}</p>
     </div>
     <span class="spacer"></span>
-    {#if status?.connected}
+    <div class="seg">
+      <button class:on={mode === "panel"} onclick={() => setMode("panel")}><Icon name="hosting" size={14} /> Planet Nation</button>
+      <button class:on={mode === "local"} onclick={() => setMode("local")}><Icon name="cpu" size={14} /> This PC</button>
+    </div>
+    {#if mode === "panel" && status?.connected}
       <span class="chip green"><span class="dot on"></span>{status.account?.username ?? "Connected"}</span>
       <button class="btn sm" onclick={() => openUrl(status!.url)}><Icon name="external" size={14} /> Open panel</button>
     {/if}
   </div>
 
-  {#if !status}
+  {#if mode === "local"}
+    <LocalServers />
+  {:else if !status}
     <div class="skeleton" style="height:240px"></div>
   {:else if !status.connected}
     <div class="connect glass" in:fly={{ y: 16, duration: 500 }}>

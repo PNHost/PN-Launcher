@@ -18,6 +18,7 @@ src-tauri/
   src/panel.rs           Panel SSO session, /api/client proxy, Wings console
   src/prism.rs           Locate Prism, instance CRUD, versions, launch
   src/content.rs         Content downloads, Modrinth .mrpack installer
+  src/localserver.rs     Servers on this PC: official server jars, Java, process & console
   src/config.rs          Endpoints and build-time overrides (no secrets)
   capabilities/          IPC permissions (main window only)
   resources/prism/       Bundled Prism (filled by CI)
@@ -34,6 +35,8 @@ src-tauri/
 | Modrinth search & files | UI (`fetch`, CORS is open, no key) | `api.modrinth.com/v2/*` |
 | CurseForge search & files | Rust, with the Planet Nation access token | `client.planetnation.org/api/launcher/curseforge/*` (panel relay) |
 | Skins & capes | Rust, with the account's Minecraft token from Prism | `api.minecraftservices.com/minecraft/profile/*` |
+| Local server software | Rust | `piston-meta.mojang.com`, `fill.papermc.io/v3`, `api.purpurmc.org/v2`, `meta.fabricmc.net/v2`, `meta.quiltmc.org/v3`, `maven.minecraftforge.net`, `maven.neoforged.net` |
+| Java for local servers | Rust (only when no installed Java fits) | `api.adoptium.net/v3/binary/latest/<major>/ga/…/jre` |
 | Running games | Rust (process scan every 2 s) | Java processes whose command line points into `<data>/prism/instances/<id>` |
 | Launch / import / accounts | Rust → Prism CLI | `prismlauncher -d … -l <id> [-s host:port]`, `-I <archive>` |
 
@@ -48,6 +51,20 @@ src-tauri/
 - **Launching:** `-l <id>`, with `-s <address>` to join a server directly.
 - **Maps** are extracted into `saves/<name>`; the world root is found by its `level.dat`. A map's resource pack, if it has one, goes into `resourcepacks/`. **Schematics** are saved by format: `.litematic` and `.nbt` go in `schematics/` (Litematica), and `.schem` and `.schematic` go in `config/worldedit/schematics/` (WorldEdit). **Datapacks** go into `saves/<world>/datapacks/`. Modrinth datapacks use the project's `datapack` loader builds.
 - **Modpacks:** Modrinth `.mrpack`, CurseForge (`manifest.json`, files via the Planet Nation relay) and Prism/MultiMC exports are all installed by the launcher itself. Prism's import window is never used.
+
+## Servers on this PC
+
+- **Folder:** `<OS data dir>/PNLauncher/servers/<id>/`, with `server.json` (type, versions, memory, port, how to start), plus the normal server files.
+- **Setup** runs in the background and streams into the server console:
+  - **Vanilla:** `downloads.server` from Mojang's version JSON → `server.jar`.
+  - **Paper:** Fill v3 `versions/<mc>/builds/latest` → `downloads["server:default"]`.
+  - **Purpur:** `/v2/purpur/<mc>/latest/download`.
+  - **Fabric:** the ready-made launcher jar `/v2/versions/loader/<mc>/<loader>/<installer>/server/jar`.
+  - **Quilt:** the official installer, `install server <mc> <loader> --download-server`.
+  - **Forge / NeoForge:** the official installer with `--installServer`. New versions start with `@libraries/…/unix_args.txt` (`win_args.txt` on Windows), old Forge with its `forge-*.jar`. Old Forge version names (`1.7.10-10.13.4.1614-1.7.10`) are looked up in Forge's `maven-metadata.xml`. NeoForge 1.20.1 uses the `net.neoforged:forge` coordinates.
+- **Java:** the major version comes from Mojang's `javaVersion.majorVersion`. The launcher looks in its own `java/` folder, Prism's `java/` folder, `JAVA_HOME` and `PATH`, preferring the exact major (or the closest newer one for Java 17+). If none fits it downloads a Temurin JRE (8, 11, 17, 21 or 25).
+- **Running:** `java -Xms… -Xmx… -jar <jar> nogui` with stdin/stdout piped. The console shows output live (last 1500 lines kept), commands go to stdin, the state changes to *Online* on the `Done (…)! For help` line. Stop sends `stop` and kills the process after 45 s. The port is checked before starting.
+- **Mods:** *Copy mods from an instance* copies enabled jars, leaving out client-only mods (`"environment": "client"` in `fabric.mod.json`/`quilt.mod.json`, `clientSideOnly=true` in NeoForge `mods.toml`).
 
 ## Content (like Prism Launcher)
 
@@ -81,6 +98,9 @@ src-tauri/
 | `list_worlds`, `list_screenshots`, `delete_screenshot`, `open_game_folder` | Worlds, screenshots, folders |
 | `set_instance_icon`, `clear_instance_icon` | Any image as the instance picture (stored as a Prism icon) |
 | `get/save_instance_settings`, `get/save_global_settings`, `change_instance_version` | Memory, Java arguments, window size, version & loader |
+| `server_versions`, `create_local_server`, `list_local_servers`, `update_local_server`, `reinstall_local_server`, `delete_local_server` | Servers on this PC; console lines arrive on `local-server`, state on `local-server-state` |
+| `start_local_server`, `stop_local_server`, `local_server_command`, `local_server_log`, `local_server_stats`, `lan_address` | Run, stop and talk to a local server |
+| `get_server_properties`, `save_server_properties`, `copy_mods_to_server`, `open_local_server_folder` | Local server settings and files |
 | `install_content`, `install_modpack` | Planet Nation downloads; progress arrives on `download-progress` |
 
 ## Browser preview

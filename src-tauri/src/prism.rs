@@ -527,7 +527,7 @@ pub async fn running_instances() -> Result<Vec<String>> {
     Ok(RUNNING.lock().unwrap().keys().cloned().collect())
 }
 
-fn kill_pid(pid: u32) -> bool {
+pub(crate) fn kill_pid(pid: u32) -> bool {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System};
     let pid = Pid::from_u32(pid);
     let mut sys = System::new();
