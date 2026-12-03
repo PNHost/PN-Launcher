@@ -80,6 +80,7 @@ class CurseForgeController extends Controller
         return [
             'id' => $mod['id'],
             'title' => $mod['name'] ?? '',
+            'slug' => $mod['slug'] ?? (string) $mod['id'],
             'author' => $mod['authors'][0]['name'] ?? null,
             'short_description' => $mod['summary'] ?? '',
             'icon_url' => $mod['logo']['thumbnailUrl'] ?? null,

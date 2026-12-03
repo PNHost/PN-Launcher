@@ -92,7 +92,12 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
       return null;
     case "list_instance_content":
       return args.kind === "mods"
-        ? [{ file: "sodium-fabric-0.6.0.jar", enabled: true, size: 1203000, raw: "sodium-fabric-0.6.0.jar" }, { file: "iris-1.8.1.jar", enabled: true, size: 2803000, raw: "iris-1.8.1.jar" }]
+        ? [
+            { file: "sodium-fabric-0.6.0+mc1.21.4.jar", enabled: true, size: 1203000, raw: "sodium-fabric-0.6.0+mc1.21.4.jar", meta: { name: "Sodium", provider: "modrinth", project_id: "AANobbMI", version_id: "old1", version_number: "mc1.21.4-0.6.0-fabric", hash: "x", hash_format: "sha512" } },
+            { file: "iris-fabric-1.8.1+mc1.21.4.jar", enabled: true, size: 2803000, raw: "iris-fabric-1.8.1+mc1.21.4.jar", meta: { name: "Iris Shaders", provider: "modrinth", project_id: "YL57xq9U", version_id: "old2", version_number: "1.8.1+1.21.4-fabric" } },
+            { file: "jei-1.21.4-fabric-19.21.jar", enabled: false, size: 1803000, raw: "jei-1.21.4-fabric-19.21.jar.disabled", meta: { name: "Just Enough Items (JEI)", provider: "curseforge", project_id: "238222", version_id: "6000000" } },
+            { file: "my-local-mod.jar", enabled: true, size: 40210, raw: "my-local-mod.jar", meta: null },
+          ]
         : [];
     case "install_content":
       await wait(1200);
@@ -132,6 +137,8 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
     case "rename_instance":
     case "remove_instance_content":
       return null;
+    case "toggle_instance_content":
+      return args.enabled ? args.file.replace(/\.disabled$/, "") : `${args.file}.disabled`;
     default:
       throw new Error(`mock: unknown command ${cmd}`);
   }

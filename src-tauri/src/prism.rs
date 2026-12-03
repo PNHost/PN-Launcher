@@ -345,7 +345,15 @@ pub async fn open_instance_folder(id: String) -> Result<()> {
     tauri_plugin_opener::open_path(gd, None::<&str>).map_err(|e| AppError::msg(e.to_string()))
 }
 
-/// Lists files in one content folder (mods, resourcepacks, shaderpacks) of an instance.
+fn safe_file(file: &str) -> Result<()> {
+    if file.is_empty() || file.contains(['/', '\\']) || file.starts_with('.') {
+        return Err(AppError::msg("Invalid file name."));
+    }
+    Ok(())
+}
+
+/// Lists one content folder (mods, resourcepacks, shaderpacks) of an instance, with the
+/// Prism/packwiz metadata (name, source, version) for anything installed from Modrinth/CurseForge.
 #[tauri::command]
 pub async fn list_instance_content(id: String, kind: String) -> Result<Vec<Value>> {
     let folder = content_folder(&kind)?;
@@ -353,32 +361,55 @@ pub async fn list_instance_content(id: String, kind: String) -> Result<Vec<Value
     if !dir.is_dir() {
         return Ok(vec![]);
     }
-    let mut v: Vec<Value> = std::fs::read_dir(dir)?
+    let index = crate::index::read_all(&dir);
+    let mut v: Vec<Value> = std::fs::read_dir(&dir)?
         .filter_map(|e| e.ok())
-        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            !n.starts_with('.') && !n.ends_with(".part")
+        })
         .map(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
+            let raw = e.file_name().to_string_lossy().to_string();
+            let file = raw.trim_end_matches(".disabled").to_string();
             let size = e.metadata().map(|m| m.len()).unwrap_or(0);
-            json!({"file": name.trim_end_matches(".disabled"), "enabled": !name.ends_with(".disabled"), "size": size, "raw": name})
+            let meta = index.get(&file).map(|(_, t)| crate::index::describe(t)).unwrap_or(Value::Null);
+            json!({"file": file, "enabled": !raw.ends_with(".disabled"), "size": size, "raw": raw, "meta": meta})
         })
         .collect();
-    v.sort_by(|a, b| a["file"].as_str().cmp(&b["file"].as_str()));
+    v.sort_by(|a, b| {
+        let key = |x: &Value| x.pointer("/meta/name").and_then(Value::as_str).unwrap_or(x["file"].as_str().unwrap_or("")).to_lowercase();
+        key(a).cmp(&key(b))
+    });
     Ok(v)
 }
 
 #[tauri::command]
 pub async fn remove_instance_content(id: String, kind: String, file: String) -> Result<()> {
     let folder = content_folder(&kind)?;
-    if file.contains(['/', '\\']) || file.starts_with('.') {
-        return Err(AppError::msg("Invalid file name."));
-    }
-    let p = game_dir(&instance_dir(&id)?).join(folder).join(&file);
+    safe_file(&file)?;
+    let dir = game_dir(&instance_dir(&id)?).join(folder);
+    let p = dir.join(&file);
     if p.is_dir() {
-        std::fs::remove_dir_all(p)?;
-    } else {
-        std::fs::remove_file(p)?;
+        std::fs::remove_dir_all(&p)?;
+    } else if p.exists() {
+        std::fs::remove_file(&p)?;
     }
+    crate::index::remove_for(&dir, &file);
     Ok(())
+}
+
+/// Enable/disable a mod or pack the way Prism does: by adding/removing a `.disabled` suffix.
+#[tauri::command]
+pub async fn toggle_instance_content(id: String, kind: String, file: String, enabled: bool) -> Result<String> {
+    let folder = content_folder(&kind)?;
+    safe_file(&file)?;
+    let dir = game_dir(&instance_dir(&id)?).join(folder);
+    let base = file.trim_end_matches(".disabled").to_string();
+    let (from, to) = if enabled { (format!("{base}.disabled"), base.clone()) } else { (base.clone(), format!("{base}.disabled")) };
+    if dir.join(&from).exists() {
+        std::fs::rename(dir.join(&from), dir.join(&to))?;
+    }
+    Ok(to)
 }
 
 pub fn content_folder(kind: &str) -> Result<&'static str> {

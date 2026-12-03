@@ -2,6 +2,7 @@ mod auth;
 mod config;
 mod content;
 mod error;
+mod index;
 mod minecraft;
 mod panel;
 mod prism;
@@ -50,6 +51,7 @@ pub fn run() {
             prism::open_instance_folder,
             prism::list_instance_content,
             prism::remove_instance_content,
+            prism::toggle_instance_content,
             prism::launch_instance,
             prism::open_prism,
             // Planet Nation content

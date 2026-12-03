@@ -125,6 +125,7 @@ pub async fn install_content(
     kind: String,
     url: String,
     name: String,
+    meta: Option<crate::index::ContentMeta>,
 ) -> Result<String> {
     let folder = content_folder(&kind)?;
     let dir = game_dir(&instance_dir(&instance)?).join(folder);
@@ -132,13 +133,36 @@ pub async fn install_content(
     let fallback = format!("{}.{ext}", sanitize_filename(&name));
     let job = format!("{kind}:{instance}:{name}");
     emit(&app, &job, &name, 0, None, "starting");
-    match download(&app, &state.http, &url, &dir, &fallback, &job).await {
-        Ok(p) => Ok(p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()),
+    let path = match download(&app, &state.http, &url, &dir, &fallback, &job).await {
+        Ok(p) => p,
         Err(e) => {
             emit(&app, &job, &name, 0, None, "error");
-            Err(e)
+            return Err(e);
         }
+    };
+    let filename = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+
+    if let Some(m) = meta {
+        // Updating: remove the old file (enabled or disabled) and its metadata.
+        if let Some(old) = m.replaces.as_deref().filter(|o| !o.contains(['/', '\\']) && !o.starts_with('.')) {
+            let old = old.trim_end_matches(".disabled");
+            if old != filename {
+                for f in [old.to_string(), format!("{old}.disabled")] {
+                    let _ = std::fs::remove_file(dir.join(f));
+                }
+            }
+            crate::index::remove_for(&dir, old);
+        }
+        crate::index::remove_for(&dir, &filename);
+        let bytes = tokio::fs::read(&path).await?;
+        let (fmt, hash) = if m.provider == "curseforge" {
+            ("sha1", hex::encode(Sha1::digest(&bytes)))
+        } else {
+            ("sha512", hex::encode(sha2::Sha512::digest(&bytes)))
+        };
+        crate::index::write(&dir, &filename, &url, fmt, &hash, &m)?;
     }
+    Ok(filename)
 }
 
 // ---------------- modpacks ----------------

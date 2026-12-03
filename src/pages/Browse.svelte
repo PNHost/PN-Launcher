@@ -3,7 +3,7 @@
   import { app } from "../lib/app.svelte";
   import { api, openUrl, type Instance } from "../lib/bridge";
   import { RP_CATEGORIES, RP_RESOLUTIONS, type ContentKind } from "../lib/pn";
-  import { SOURCES, type Item, type SourceId } from "../lib/sources";
+  import { SOURCES, bestVersion, plan, type Item, type SourceId, type Version } from "../lib/sources";
   import { compact, markdown, sanitize, bytes, LOADER_LABEL } from "../lib/format";
   import Icon from "../components/Icon.svelte";
   import Modal from "../components/Modal.svelte";
@@ -104,6 +104,15 @@
   async function open(it: Item) {
     detail = it;
     galleryIdx = 0;
+    packVersions = null;
+    packVersion = "";
+    if (kind === "modpacks" && it.source !== "planetnation") {
+      SOURCES[it.source].versions(kind, it, null).then((vs) => {
+        if (detail?.id !== it.id) return;
+        packVersions = vs;
+        packVersion = bestVersion(vs)?.id ?? "";
+      }).catch(() => (packVersions = []));
+    }
     try {
       const full = await source.details(kind, it);
       if (detail?.id === it.id) detail = full;
@@ -112,22 +121,36 @@
 
   const folder: Record<ContentKind, string> = { modpacks: "", mods: "mods", shaders: "shaderpacks", resourcepacks: "resourcepacks" };
 
-  async function install(it: Item, inst?: Instance) {
+  let packVersions = $state<Version[] | null>(null);
+  let packVersion = $state<string>("");
+
+  async function install(it: Item, inst?: Instance, versionId?: string) {
     installing = it.id;
     try {
-      const files = await SOURCES[it.source].resolve(kind, it, kind === "modpacks" ? null : (inst ?? null));
+      const src = SOURCES[it.source];
       if (kind === "modpacks") {
-        const r = await api.installModpack(files[0].url, it.title);
+        const vs = await src.versions(kind, it, null);
+        const v = (versionId && vs.find((x) => x.id === versionId)) || bestVersion(vs);
+        if (!v) throw new Error(`${it.title} has no downloadable version.`);
+        const r = await api.installModpack(await src.url(it, v), it.title);
         if (r.handed_to_prism) app.toast("Prism is importing this modpack — follow its window. It appears in Instances when done.", "info");
         else app.toast(`${it.title} is ready to play!`, "success", r.instance ? { label: "Play", run: () => app.launch(r.instance!) } : undefined);
         app.refreshInstances();
         return;
       }
       if (!inst) return;
-      const names: string[] = [];
-      for (const f of files) names.push(await api.installContent(inst.id, folder[kind], f.url, f.name));
-      const deps = names.length - 1;
-      app.toast(`Installed ${it.title} into ${inst.name}${deps > 0 ? ` (+${deps} required ${deps === 1 ? "library" : "libraries"})` : ""}`, "success");
+      const v = bestVersion(await src.versions(kind, it, inst));
+      if (!v) throw new Error(`${it.title} has no version for Minecraft ${inst.mc_version}${kind === "mods" && inst.loader ? ` with ${LOADER_LABEL[inst.loader]}` : ""}.`);
+      const existing = await api.instanceContent(inst.id, folder[kind]).catch(() => []);
+      const have = new Set(existing.filter((f) => f.meta?.provider && f.meta.project_id).map((f) => `${f.meta!.provider}:${f.meta!.project_id}`));
+      const entries = await plan(kind, [{ item: it, version: v }], inst, have);
+      for (const e of entries) {
+        const old = existing.find((f) => f.meta?.provider === e.item.source && f.meta?.project_id === e.item.id);
+        if (old && e.meta) e.meta.replaces = old.raw;
+        await api.installContent(inst.id, folder[kind], e.url, e.item.title, e.meta);
+      }
+      const deps = entries.length - 1;
+      app.toast(`Installed ${it.title} ${v.number ?? ""} into ${inst.name}${deps > 0 ? ` (+${deps} required ${deps === 1 ? "library" : "libraries"})` : ""}`, "success");
     } catch (e) {
       app.error(e);
     } finally {
@@ -279,7 +302,12 @@
         </div>
       </div>
       <div class="col" style="gap:8px">
-        <button class="btn primary" disabled={installing === d.id} onclick={() => startInstall(d)}>
+        {#if packVersions?.length}
+          <select class="input" bind:value={packVersion} style="height:34px;font-size:12.5px;width:220px" aria-label="Modpack version">
+            {#each packVersions.slice(0, 80) as v}<option value={v.id}>{v.number ?? v.name} · {v.game_versions.slice(0, 2).join(", ")}{v.type !== "release" ? ` (${v.type})` : ""}</option>{/each}
+          </select>
+        {/if}
+        <button class="btn primary" disabled={installing === d.id} onclick={() => (kind === "modpacks" ? install(d, undefined, packVersion || undefined) : startInstall(d))}>
           {#if installing === d.id}<div class="spin"></div>{:else}<Icon name="download" size={16} />{/if}
           {kind === "modpacks" ? "Install modpack" : "Add to instance"}
         </button>

@@ -47,6 +47,13 @@ src-tauri/
 - **Launching:** `-l <id>`, with `-s <address>` to join a server directly.
 - **Modpacks:** Modrinth `.mrpack` packs are installed natively (with SHA-1 checks and overrides). Other formats (CurseForge, Prism/MultiMC, ATLauncher) go to Prism's importer with `-I`.
 
+## Content (like Prism Launcher)
+
+- **Download into an instance** (Instances → an instance → *Download mods/resource packs/shaders*): results are filtered to the instance's Minecraft version and loader. You pick a version per project and queue several, then **Review & install** adds required dependencies the instance doesn't already have.
+- **Metadata:** each Modrinth/CurseForge install writes `<folder>/.index/<slug>.pw.toml` in Prism's packwiz format (`[update.modrinth] mod-id/version` or `[update.curseforge] project-id/file-id`, plus a SHA-512/SHA-1 hash). Prism and PN Launcher both read these, so names, sources and updates work in either app.
+- **Updates:** Modrinth uses `POST /v2/version_files/update` (by file hash, one request). CurseForge checks the newest matching file per project through the Planet Nation relay. **Update all** replaces the old file and its metadata.
+- **Modpacks:** Modrinth `.mrpack` packs install natively. CurseForge and other formats go to Prism's importer. You can choose the modpack version before installing.
+
 ## IPC commands
 
 | Command | Purpose |
@@ -57,7 +64,7 @@ src-tauri/
 | `prism_info`, `mc_accounts`, `open_prism` | Engine & Minecraft accounts |
 | `mc_versions`, `loader_versions` | Every Java version and its loader versions |
 | `list_instances`, `create_instance`, `rename_instance`, `delete_instance`, `open_instance_folder` | Instances |
-| `list_instance_content`, `remove_instance_content` | Mods / packs / shaders in an instance |
+| `list_instance_content`, `remove_instance_content`, `toggle_instance_content` | Mods / packs / shaders in an instance, with Prism `.index` metadata; enable/disable uses Prism's `.disabled` suffix |
 | `launch_instance` | Start the game (optionally joining a server, as a chosen account, or restarting a running game); events arrive on `game-state` (`launching`, `running`, `stopped`) |
 | `running_instances`, `stop_instance` | Running games and closing them |
 | `mc_accounts`, `mc_profile`, `mc_skin_upload`, `mc_skin_url`, `mc_skin_reset`, `mc_cape` | Minecraft accounts, skins and capes |

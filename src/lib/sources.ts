@@ -1,4 +1,6 @@
-// Content sources for Browse: Planet Nation, Modrinth and CurseForge behind one interface.
+// Content sources: Planet Nation, Modrinth and CurseForge behind one interface — modelled on how
+// Prism Launcher installs content: per-instance filtering, a version per project, required
+// dependencies resolved automatically, and packwiz/Prism metadata written for updates.
 //  - Planet Nation: public API (no key).
 //  - Modrinth: public API (no key), https://docs.modrinth.com
 //  - CurseForge: needs an API key, so it goes through Planet Nation's relay on the panel, which
@@ -10,13 +12,46 @@ export type SourceId = "planetnation" | "modrinth" | "curseforge";
 
 export interface Item extends ContentItem {
   source: SourceId;
+  slug?: string;
   description_html?: string;
   allow_distribution?: boolean;
 }
 
-export interface Download {
-  url: string;
+export interface Version {
+  id: string;
   name: string;
+  number?: string;
+  game_versions: string[];
+  loaders: string[];
+  type: "release" | "beta" | "alpha";
+  date?: string;
+  url: string | null;
+  filename?: string;
+  size?: number;
+  /** Required dependency project ids. */
+  deps: string[];
+}
+
+export interface ContentMeta {
+  provider: "modrinth" | "curseforge";
+  slug: string;
+  name: string;
+  project_id: string;
+  version_id: string;
+  version_number?: string;
+  release_type?: string;
+  loaders: string[];
+  mc_versions: string[];
+  replaces?: string;
+}
+
+export interface PlanEntry {
+  item: Item;
+  version: Version;
+  url: string;
+  meta: ContentMeta | null;
+  /** Pulled in as a required dependency of another entry. */
+  dependency: boolean;
 }
 
 export interface SearchParams {
@@ -35,11 +70,29 @@ export interface Source {
   sorts: { id: string; label: string }[];
   search(kind: ContentKind, p: SearchParams): Promise<Page<Item>>;
   details(kind: ContentKind, it: Item): Promise<Item>;
-  /** The file(s) to install into `inst`: the item itself plus required dependencies (mods). */
-  resolve(kind: ContentKind, it: Item, inst: Instance | null): Promise<Download[]>;
+  /** Versions/files of a project, newest first, optionally filtered to an instance. */
+  versions(kind: ContentKind, it: Item, inst: Instance | null): Promise<Version[]>;
+  /** Fetch a project by id (used for dependencies). */
+  project(id: string): Promise<Item>;
+  /** Final download URL for a version (CurseForge may need an extra lookup). */
+  url(it: Item, v: Version): Promise<string>;
 }
 
 const LOADERS_MC = ["fabric", "quilt", "forge", "neoforge"];
+const RELEASE = /^\d+(\.\d+)+$/;
+
+/** Newest full releases first (e.g. 1.21.4), then snapshots and others. */
+function sortVersions(v: string[]) {
+  const r = [...v].reverse();
+  return [...r.filter((x) => RELEASE.test(x)), ...r.filter((x) => !RELEASE.test(x))];
+}
+
+/** Best version for an instance: newest release, else newest anything. */
+export function bestVersion(vs: Version[]) {
+  return vs.find((v) => v.type === "release") ?? vs[0] ?? null;
+}
+
+const usesLoader = (kind: ContentKind) => kind === "mods" || kind === "modpacks";
 
 // ---------------- Planet Nation ----------------
 const planetnation: Source = {
@@ -59,27 +112,46 @@ const planetnation: Source = {
   async details(kind, it) {
     return { ...it, ...(await getContent(kind, it.id)), source: "planetnation" };
   },
-  async resolve(_kind, it) {
-    if (!it.download_url) throw new Error(`EXTERNAL_PAGE:${it.page_url ?? ""}`);
-    return [{ url: it.download_url, name: it.title }];
+  async versions(_kind, it) {
+    // Planet Nation listings have a single current file.
+    return [{ id: it.id, name: it.title, game_versions: it.game_versions ?? [], loaders: it.loaders ?? [], type: "release", url: it.download_url ?? null, deps: [] }];
+  },
+  async project() {
+    throw new Error("Not supported");
+  },
+  async url(it, v) {
+    if (!v.url) throw new Error(`EXTERNAL_PAGE:${it.page_url ?? ""}`);
+    return v.url;
   },
 };
 
 // ---------------- Modrinth ----------------
 const MR = "https://api.modrinth.com/v2";
 const MR_TYPE: Record<ContentKind, string> = { modpacks: "modpack", mods: "mod", shaders: "shader", resourcepacks: "resourcepack" };
-/** Newest full releases first (e.g. 1.21.4), then snapshots and others. */
-function sortVersions(v: string[]) {
-  const rel = /^\d+(\.\d+)+$/;
-  const r = [...v].reverse();
-  return [...r.filter((x) => rel.test(x)), ...r.filter((x) => !rel.test(x))];
-}
-const MR_LOADER_CATS = new Set(["fabric", "quilt", "forge", "neoforge", "iris", "optifine", "canvas", "vanilla", "minecraft", "liteloader", "rift", "babric", "modloader", "bukkit", "paper"]);
+const MR_LOADER_CATS = new Set(["fabric", "quilt", "forge", "neoforge", "iris", "optifine", "canvas", "vanilla", "minecraft", "liteloader", "rift", "babric", "modloader", "bukkit", "paper", "datapack"]);
 
-async function mr<T>(path: string): Promise<T> {
-  const r = await fetch(MR + path, { headers: { Accept: "application/json" } });
+export async function mr<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(MR + path, { ...init, headers: { Accept: "application/json", "Content-Type": "application/json", ...(init?.headers ?? {}) } });
   if (!r.ok) throw new Error(r.status === 404 ? "Not found on Modrinth." : `Modrinth returned HTTP ${r.status}`);
   return r.json();
+}
+
+function mrItem(h: any): Item {
+  return {
+    source: "modrinth",
+    id: h.project_id ?? h.id,
+    slug: h.slug,
+    title: h.title,
+    author: h.author,
+    short_description: h.description,
+    icon_url: h.icon_url || null,
+    page_url: `https://modrinth.com/${h.project_type}/${h.slug}`,
+    download_count: h.downloads,
+    game_versions: sortVersions(h.versions ?? h.game_versions ?? []),
+    loaders: (h.loaders ?? h.categories ?? []).filter((c: string) => MR_LOADER_CATS.has(c)),
+    categories: (h.display_categories ?? h.categories ?? []).filter((c: string) => !MR_LOADER_CATS.has(c)),
+    gallery: (h.gallery ?? []).map((g: any) => (typeof g === "string" ? g : g.url)),
+  };
 }
 
 const modrinth: Source = {
@@ -100,64 +172,48 @@ const modrinth: Source = {
     const u = new URLSearchParams({ facets: JSON.stringify(facets), limit: String(p.limit), offset: String(p.offset), index: p.sort || (p.q ? "relevance" : "downloads") });
     if (p.q) u.set("query", p.q);
     const r = await mr<any>(`/search?${u}`);
-    return {
-      total: r.total_hits,
-      limit: r.limit,
-      offset: r.offset,
-      items: r.hits.map((h: any): Item => ({
-        source: "modrinth",
-        id: h.project_id,
-        title: h.title,
-        author: h.author,
-        short_description: h.description,
-        icon_url: h.icon_url || null,
-        page_url: `https://modrinth.com/${h.project_type}/${h.slug}`,
-        download_count: h.downloads,
-        game_versions: sortVersions(h.versions ?? []),
-        loaders: (h.categories ?? []).filter((c: string) => MR_LOADER_CATS.has(c)),
-        categories: (h.display_categories ?? []).filter((c: string) => !MR_LOADER_CATS.has(c)),
-        gallery: h.gallery ?? [],
-      })),
-    };
+    return { total: r.total_hits, limit: r.limit, offset: r.offset, items: r.hits.map(mrItem) };
   },
   async details(_kind, it) {
     const p = await mr<any>(`/project/${it.id}`);
-    return {
-      ...it,
-      description: p.body,
-      gallery: (p.gallery ?? []).map((g: any) => g.url),
-      game_versions: sortVersions(p.game_versions ?? []),
-      loaders: p.loaders ?? it.loaders,
-    };
+    return { ...it, ...mrItem({ ...p, author: it.author }), description: p.body };
   },
-  async resolve(kind, it, inst) {
-    const out: Download[] = [];
-    const seen = new Set<string>();
-    const useLoader = kind === "mods" || kind === "modpacks";
-    const pick = async (projectId: string, title: string, top: boolean) => {
-      if (seen.has(projectId)) return;
-      seen.add(projectId);
-      const u = new URLSearchParams();
-      if (inst?.mc_version) u.set("game_versions", JSON.stringify([inst.mc_version]));
-      if (useLoader && inst?.loader) u.set("loaders", JSON.stringify([inst.loader]));
-      const versions = await mr<any[]>(`/project/${projectId}/version?${u}`);
-      const v = versions.find((x) => x.version_type === "release") ?? versions[0];
-      if (!v) {
-        if (top) throw new Error(inst ? `${title} has no version for Minecraft ${inst.mc_version}${useLoader && inst.loader ? ` with ${inst.loader}` : ""}.` : `${title} has no downloadable version.`);
-        return;
-      }
+  async versions(kind, it, inst) {
+    const u = new URLSearchParams();
+    if (inst?.mc_version) u.set("game_versions", JSON.stringify([inst.mc_version]));
+    if (usesLoader(kind) && inst?.loader) u.set("loaders", JSON.stringify([inst.loader]));
+    const vs = await mr<any[]>(`/project/${it.id}/version?${u}`);
+    return vs.map((v) => {
       const f = v.files.find((x: any) => x.primary) ?? v.files[0];
-      out.push({ url: f.url, name: top ? title : f.filename });
-      if (kind === "mods") {
-        for (const d of v.dependencies ?? []) if (d.dependency_type === "required" && d.project_id) await pick(d.project_id, d.project_id, false);
-      }
-    };
-    await pick(it.id, it.title, true);
-    return out;
+      return {
+        id: v.id,
+        name: v.name,
+        number: v.version_number,
+        game_versions: v.game_versions,
+        loaders: v.loaders,
+        type: v.version_type,
+        date: v.date_published,
+        url: f?.url ?? null,
+        filename: f?.filename,
+        size: f?.size,
+        deps: (v.dependencies ?? []).filter((d: any) => d.dependency_type === "required" && d.project_id).map((d: any) => d.project_id),
+      };
+    });
+  },
+  async project(id) {
+    return mrItem(await mr<any>(`/project/${id}`));
+  },
+  async url(_it, v) {
+    if (!v.url) throw new Error("This version has no file.");
+    return v.url;
   },
 };
 
 // ---------------- CurseForge (via Planet Nation relay) ----------------
+function cfItem(h: any): Item {
+  return { ...h, id: String(h.id), slug: h.slug ?? (h.page_url ? String(h.page_url).split("/").pop() : String(h.id)), source: "curseforge" };
+}
+
 const curseforge: Source = {
   id: "curseforge",
   label: "CurseForge",
@@ -173,40 +229,93 @@ const curseforge: Source = {
     const r = await api.cf<{ total: number; hits: any[] }>("search", {
       kind, q: p.q, version: p.version, loader: LOADERS_MC.includes(p.loader ?? "") ? p.loader : undefined, sort: p.sort, offset: p.offset, limit: p.limit,
     });
-    return { total: r.total, limit: p.limit, offset: p.offset, items: r.hits.map((h) => ({ ...h, id: String(h.id), source: "curseforge" as const })) };
+    return { total: r.total, limit: p.limit, offset: p.offset, items: r.hits.map(cfItem) };
   },
   async details(_kind, it) {
-    const d = await api.cf<any>(`mod/${it.id}`);
-    return { ...it, ...d, id: String(d.id), source: "curseforge" };
+    return { ...it, ...cfItem(await api.cf<any>(`mod/${it.id}`)) };
   },
-  async resolve(kind, it, inst) {
-    const out: Download[] = [];
-    const seen = new Set<string>();
-    const useLoader = (kind === "mods" || kind === "modpacks") && inst?.loader && LOADERS_MC.includes(inst.loader);
-    const pick = async (modId: string, title: string, top: boolean) => {
-      if (seen.has(modId)) return;
-      seen.add(modId);
-      const r = await api.cf<{ files: any[] }>(`mod/${modId}/files`, { version: inst?.mc_version, loader: useLoader ? inst!.loader : undefined });
-      const f = r.files.find((x) => x.release_type === "release") ?? r.files[0];
-      if (!f) {
-        if (top) throw new Error(inst ? `${title} has no file for Minecraft ${inst.mc_version}.` : `${title} has no downloadable file.`);
-        return;
-      }
-      let url: string | null = f.download_url;
-      if (!url) {
-        const d = await api.cf<{ url: string | null; page_url?: string }>(`mod/${modId}/files/${f.id}/download`);
-        url = d.url;
-        if (!url) {
-          if (top) throw new Error(`EXTERNAL_PAGE:${d.page_url ?? it.page_url ?? ""}`);
-          return;
-        }
-      }
-      out.push({ url, name: top ? title : f.file_name || f.name });
-      if (kind === "mods") for (const dep of f.dependencies ?? []) await pick(String(dep), String(dep), false);
-    };
-    await pick(it.id, it.title, true);
-    return out;
+  async versions(kind, it, inst) {
+    const loader = usesLoader(kind) && inst?.loader && LOADERS_MC.includes(inst.loader) ? inst.loader : undefined;
+    const r = await api.cf<{ files: any[] }>(`mod/${it.id}/files`, { version: inst?.mc_version, loader });
+    return r.files.map((f) => ({
+      id: String(f.id),
+      name: f.name,
+      number: f.name,
+      game_versions: (f.game_versions ?? []).filter((g: string) => /^\d/.test(g)),
+      loaders: (f.game_versions ?? []).map((g: string) => g.toLowerCase()).filter((g: string) => LOADERS_MC.includes(g)),
+      type: f.release_type,
+      date: f.date,
+      url: f.download_url ?? null,
+      filename: f.file_name,
+      size: f.size,
+      deps: (f.dependencies ?? []).map(String),
+    }));
+  },
+  async project(id) {
+    return cfItem(await api.cf<any>(`mod/${id}`));
+  },
+  async url(it, v) {
+    if (v.url) return v.url;
+    const d = await api.cf<{ url: string | null; page_url?: string }>(`mod/${it.id}/files/${v.id}/download`);
+    if (!d.url) throw new Error(`EXTERNAL_PAGE:${d.page_url ?? it.page_url ?? ""}`);
+    return d.url;
   },
 };
 
 export const SOURCES: Record<SourceId, Source> = { planetnation, modrinth, curseforge };
+
+export function metaFor(it: Item, v: Version, inst: Instance | null, replaces?: string): ContentMeta | null {
+  if (it.source === "planetnation") return null;
+  return {
+    provider: it.source,
+    slug: it.slug || it.title,
+    name: it.title,
+    project_id: it.id,
+    version_id: v.id,
+    version_number: v.number ?? v.name,
+    release_type: v.type,
+    loaders: v.loaders.length ? v.loaders : inst?.loader ? [inst.loader] : [],
+    mc_versions: v.game_versions.length ? v.game_versions : inst?.mc_version ? [inst.mc_version] : [],
+    replaces,
+  };
+}
+
+/**
+ * Turn the user's selections into an install plan, adding required dependencies (mods) that the
+ * instance doesn't already have — the same "review and confirm" step Prism shows.
+ */
+export async function plan(
+  kind: ContentKind,
+  picks: { item: Item; version: Version }[],
+  inst: Instance,
+  installedProjects: Set<string>,
+): Promise<PlanEntry[]> {
+  const out: PlanEntry[] = [];
+  const seen = new Set<string>(picks.map((p) => `${p.item.source}:${p.item.id}`));
+  for (const { item, version } of picks) {
+    const url = await SOURCES[item.source].url(item, version);
+    out.push({ item, version, url, meta: metaFor(item, version, inst), dependency: false });
+  }
+  if (kind !== "mods") return out;
+  const queue = out.map((e) => ({ source: e.item.source, deps: e.version.deps }));
+  while (queue.length) {
+    const { source, deps } = queue.shift()!;
+    for (const dep of deps) {
+      const key = `${source}:${dep}`;
+      if (seen.has(key) || installedProjects.has(key)) continue;
+      seen.add(key);
+      try {
+        const src = SOURCES[source];
+        const item = await src.project(dep);
+        const v = bestVersion(await src.versions(kind, item, inst));
+        if (!v) continue;
+        const url = await src.url(item, v);
+        out.push({ item, version: v, url, meta: metaFor(item, v, inst), dependency: true });
+        queue.push({ source, deps: v.deps });
+      } catch {
+        // A dependency that can't be resolved shouldn't block the rest.
+      }
+    }
+  }
+  return out;
+}

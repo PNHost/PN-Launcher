@@ -70,6 +70,23 @@ export interface LoaderVersion {
   released?: string;
 }
 
+export interface ContentFile {
+  file: string;
+  raw: string;
+  enabled: boolean;
+  size: number;
+  meta: {
+    name?: string | null;
+    provider?: "modrinth" | "curseforge" | null;
+    project_id?: string | null;
+    version_id?: string | null;
+    version_number?: string | null;
+    hash?: string | null;
+    hash_format?: string | null;
+    locked?: boolean;
+  } | null;
+}
+
 export interface PrismInfo {
   found: boolean;
   kind?: string;
@@ -126,8 +143,9 @@ export const api = {
   renameInstance: (id: string, name: string) => call<void>("rename_instance", { id, name }),
   deleteInstance: (id: string) => call<void>("delete_instance", { id }),
   openInstanceFolder: (id: string) => call<void>("open_instance_folder", { id }),
-  instanceContent: (id: string, kind: string) =>
-    call<{ file: string; enabled: boolean; size: number; raw: string }[]>("list_instance_content", { id, kind }),
+  instanceContent: (id: string, kind: string) => call<ContentFile[]>("list_instance_content", { id, kind }),
+  toggleContent: (id: string, kind: string, file: string, enabled: boolean) =>
+    call<string>("toggle_instance_content", { id, kind, file, enabled }),
   removeContent: (id: string, kind: string, file: string) => call<void>("remove_instance_content", { id, kind, file }),
   launch: (id: string, opts: { server?: string | null; profile?: string | null; restart?: boolean } = {}) =>
     call<void>("launch_instance", { id, server: opts.server ?? null, profile: opts.profile ?? null, restart: opts.restart ?? false }),
@@ -147,8 +165,8 @@ export const api = {
     }),
   openPrism: (instance?: string) => call<void>("open_prism", { instance: instance ?? null }),
 
-  installContent: (instance: string, kind: string, url: string, name: string) =>
-    call<string>("install_content", { instance, kind, url, name }),
+  installContent: (instance: string, kind: string, url: string, name: string, meta: unknown = null) =>
+    call<string>("install_content", { instance, kind, url, name, meta }),
   installModpack: (url: string, name: string) =>
     call<{ instance: Instance | null; handed_to_prism: boolean }>("install_modpack", { url, name }),
 
