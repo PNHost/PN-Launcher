@@ -8,6 +8,12 @@
     title?: string; onclose: () => void; width?: number; children: Snippet; footer?: Snippet;
   } = $props();
 
+  /** Render at the end of <body> so page headers/cards (which create their own layers) never cover it. */
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return { destroy: () => node.remove() };
+  }
+
   function key(e: KeyboardEvent) {
     if (e.key === "Escape") onclose();
   }
@@ -15,8 +21,8 @@
 
 <svelte:window onkeydown={key} />
 
-<div class="backdrop" transition:fade={{ duration: 180 }} onclick={onclose} role="presentation"></div>
-<div class="wrap" role="presentation">
+<div class="backdrop" use:portal transition:fade={{ duration: 180 }} onclick={onclose} role="presentation"></div>
+<div class="wrap" use:portal role="presentation">
   <div class="modal" style="width:min({width}px, 100% - 40px)" role="dialog" aria-modal="true" aria-label={title}
     transition:scale={{ duration: 260, start: 0.94, easing: cubicOut }}>
     {#if title}

@@ -58,9 +58,11 @@ src-tauri/
 
 - **Folder:** `<OS data dir>/PNLauncher/servers/<id>/`, with `server.json` (type, versions, memory, port, how to start), plus the normal server files.
 - **Setup** runs in the background and streams into the server console:
-  - **Vanilla, Paper, Purpur** first try Planet Nation's jar mirror (`/api/jars/<project>?version=<mc>`), verify the file against its hash (40 hex = SHA-1, 64 hex = SHA-256), and record the build. Paper/Purpur version lists come from the mirror too (paged by 100; `-rc`/`-pre` versions hidden). If the mirror lacks the version or the download/hash fails, the official source below is used and the console says so.
+  - **Vanilla, Paper, Purpur, Folia, Velocity, BungeeCord** first try Planet Nation's jar mirror (`/api/jars/<project>?version=<mc>`), verify the file against its hash (40 hex = SHA-1, 64 hex = SHA-256), and record the build. Paper/Purpur version lists come from the mirror too (paged by 100; `-rc`/`-pre` versions hidden). If the mirror lacks the version or the download/hash fails, the official source below is used and the console says so.
   - **Vanilla:** `downloads.server` from Mojang's version JSON → `server.jar`.
-  - **Paper:** Fill v3 `versions/<mc>/builds/latest` → `downloads["server:default"]`.
+  - **Paper, Folia, Velocity:** Fill v3 `<project>/versions/<v>/builds/latest` → `downloads["server:default"]`.
+  - **BungeeCord:** the latest successful build from SpigotMC's CI (`ci.md-5.net`).
+  - **Proxies** (Velocity, BungeeCord): the version is the proxy's own, Java 21 is used, and `end` stops them. Velocity gets `--port <port>`, which overrides `velocity.toml`. BungeeCord's port is written into `config.yml` (`listeners[].host` and `query_port`) before every start; a new server gets a minimal `config.yml` that BungeeCord fills in. Their config file can be edited in the launcher. Ready lines: Velocity `Done (…)!`, BungeeCord `Listening on /…`.
   - **Purpur:** `/v2/purpur/<mc>/latest/download`.
   - **Fabric:** the ready-made launcher jar `/v2/versions/loader/<mc>/<loader>/<installer>/server/jar`.
   - **Quilt:** the official installer, `install server <mc> <loader> --download-server`.
@@ -71,7 +73,7 @@ src-tauri/
 
 ## Plugins
 
-- **Sources:** Planet Nation `/api/plugins?q=&version=` (filtered to platforms the server can run) and Modrinth search with `project_type:plugin` plus the server's loaders. Paper loads `paper`, `spigot`, `bukkit`; Purpur also `purpur`; Folia only `folia`.
+- **Sources:** Planet Nation `/api/plugins?q=&version=` (filtered to platforms the server can run) and Modrinth search with `project_type:plugin` plus the server's loaders. Paper loads `paper`, `spigot`, `bukkit`; Purpur also `purpur`; Folia only `folia`; Velocity `velocity`; BungeeCord `bungeecord` and `waterfall`.
 - **Install:** Modrinth picks the newest release for those loaders and the Minecraft version, then adds required dependencies (skipping ones whose jar is already there). A dependency with no matching build is reported.
 - **This PC:** jars go to `servers/<id>/plugins/`; disabling renames to `.jar.disabled`.
 - **Panel servers:** the launcher downloads the jar (https, 200 MB max) and uploads it through the panel's own signed upload link, like the panel's file manager does. Listing, removing and disabling use the panel's file API (`files/list`, `files/delete`, `files/rename`) in `/plugins`. The server's software and Minecraft version are guessed from its egg name and startup variables (`MINECRAFT_VERSION`, …) and can be changed in the browser.
@@ -111,6 +113,7 @@ src-tauri/
 | `server_versions`, `create_local_server`, `list_local_servers`, `update_local_server`, `reinstall_local_server`, `delete_local_server` | Servers on this PC; console lines arrive on `local-server`, state on `local-server-state` |
 | `start_local_server`, `stop_local_server`, `local_server_command`, `local_server_log`, `local_server_stats`, `lan_address` | Run, stop and talk to a local server |
 | `install_server_plugin`, `list_server_plugins`, `remove_server_plugin`, `toggle_server_plugin`, `panel_install_file` | Plugins on this PC / upload a file to a panel server |
+| `get_proxy_config`, `save_proxy_config` | Velocity `velocity.toml` / BungeeCord `config.yml` |
 | `get_server_properties`, `save_server_properties`, `copy_mods_to_server`, `open_local_server_folder` | Local server settings and files |
 | `install_content`, `install_modpack` | Planet Nation downloads; progress arrives on `download-progress` |
 

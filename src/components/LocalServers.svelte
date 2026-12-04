@@ -10,9 +10,12 @@
   import InstancePicker from "./InstancePicker.svelte";
   import NewLocalServer from "./NewLocalServer.svelte";
   import ServerPlugins from "./ServerPlugins.svelte";
+  import type { Platform } from "../lib/plugins";
 
-  const KIND_LABEL: Record<string, string> = { vanilla: "Vanilla", paper: "Paper", purpur: "Purpur", ...LOADER_LABEL };
+  const KIND_LABEL: Record<string, string> = { vanilla: "Vanilla", paper: "Paper", purpur: "Purpur", folia: "Folia", velocity: "Velocity", bungeecord: "BungeeCord", ...LOADER_LABEL };
   const MODDED = ["fabric", "quilt", "forge", "neoforge"];
+  const PROXY = ["velocity", "bungeecord"];
+  const PLUGINS = ["paper", "purpur", "folia", "velocity", "bungeecord"];
 
   let servers = $state<LocalServer[] | null>(null);
   let stats = $state<Record<string, LocalServerStats>>({});
@@ -33,6 +36,9 @@
   let savingProps = $state(false);
   let editName = $state("");
   let editMem = $state(4096);
+  let editPort = $state(25565);
+  let cfgText = $state<string | null | undefined>(undefined);
+  let savingCfg = $state(false);
   let poll: ReturnType<typeof setInterval>;
   const unlisten: (() => void)[] = [];
 
@@ -54,7 +60,8 @@
     selId = id;
     props = null;
     const s = servers?.find((x) => x.id === id);
-    if (s) { editName = s.name; editMem = s.memory_mb; }
+    if (s) { editName = s.name; editMem = s.memory_mb; editPort = s.port; }
+    cfgText = undefined;
     lines = await api.localServerLog(id).catch(() => []);
     await tick();
     if (consoleEl) consoleEl.scrollTop = consoleEl.scrollHeight;
@@ -83,6 +90,23 @@
     if (e.key === "ArrowDown") { hIdx = Math.max(hIdx - 1, -1); cmd = hIdx < 0 ? "" : history[hIdx]; e.preventDefault(); }
   }
 
+  async function loadCfg() {
+    if (!selId) return;
+    cfgText = await api.proxyConfig(selId).catch((e) => { app.error(e); return null; });
+  }
+  async function saveCfg() {
+    if (!sel || cfgText == null) return;
+    savingCfg = true;
+    try {
+      await api.saveProxyConfig(sel.id, cfgText);
+      app.toast(live(sel.state) ? "Saved — restart the proxy to apply" : "Config saved", "success");
+    } catch (e) {
+      app.error(e);
+    } finally {
+      savingCfg = false;
+    }
+  }
+
   async function loadProps() {
     if (!selId) return;
     props = await api.serverProperties(selId).catch((e) => { app.error(e); return []; });
@@ -104,7 +128,7 @@
   async function saveSettings() {
     if (!sel) return;
     await act(async () => {
-      await api.updateLocalServer(sel.id, editName, editMem);
+      await api.updateLocalServer(sel.id, editName, editMem, editPort !== sel.port ? editPort : null);
       app.toast("Server settings saved", "success");
       await load();
     });
@@ -129,7 +153,10 @@
   }
 
   $effect(() => {
-    if (tab === "properties" && props === null && selId) loadProps();
+    if (tab === "properties" && selId && sel) {
+      if (PROXY.includes(sel.kind)) { if (cfgText === undefined) loadCfg(); }
+      else if (props === null) loadProps();
+    }
   });
 
   onMount(async () => {
@@ -229,8 +256,8 @@
         <div class="row" style="margin:4px 0 12px;flex-wrap:wrap">
           <div class="seg">
             <button class:on={tab === "console"} onclick={() => (tab = "console")}><Icon name="terminal" size={14} /> Console</button>
-            <button class:on={tab === "properties"} onclick={() => (tab = "properties")}><Icon name="settings" size={14} /> Properties</button>
-            <button class:on={tab === "content"} onclick={() => (tab = "content")}><Icon name="layers" size={14} /> {MODDED.includes(sel.kind) ? "Mods" : sel.kind === "vanilla" ? "Datapacks" : "Plugins"}</button>
+            <button class:on={tab === "properties"} onclick={() => (tab = "properties")}><Icon name="settings" size={14} /> {sel.kind === "velocity" ? "velocity.toml" : sel.kind === "bungeecord" ? "config.yml" : "Properties"}</button>
+            <button class:on={tab === "content"} onclick={() => (tab = "content")}><Icon name="layers" size={14} /> {MODDED.includes(sel.kind) ? "Mods" : PLUGINS.includes(sel.kind) ? "Plugins" : "Datapacks"}</button>
             <button class:on={tab === "settings"} onclick={() => (tab = "settings")}><Icon name="key" size={14} /> Settings</button>
           </div>
           <span class="spacer"></span>
@@ -247,6 +274,19 @@
             <input class="input mono" placeholder={sel.state === "running" || sel.state === "starting" ? "Type a command, e.g. op YourName (↑ for history)" : "Server offline"} bind:value={cmd} onkeydown={histKey} disabled={sel.state !== "running" && sel.state !== "starting"} />
             <button class="btn primary icon" aria-label="Send" onclick={send} disabled={sel.state !== "running" && sel.state !== "starting"}><Icon name="send" size={15} /></button>
           </div>
+        {:else if tab === "properties" && PROXY.includes(sel.kind)}
+          {#if cfgText === undefined}
+            <div class="skeleton" style="height:240px"></div>
+          {:else if cfgText === null}
+            <div class="dim" style="padding:14px">{sel.kind === "velocity" ? "velocity.toml" : "config.yml"} is created the first time the proxy starts. Start it once, stop it, then add your servers here.</div>
+          {:else}
+            <div class="row" style="margin-bottom:10px;gap:8px">
+              <span class="dim small">{sel.kind === "velocity" ? "List your servers under [servers] and the join order in try = [...]." : "List your servers under servers: and the join order in priorities:."} The port is set in Settings.</span>
+              <span class="spacer"></span>
+              <button class="btn primary sm" disabled={savingCfg} onclick={saveCfg}>{#if savingCfg}<div class="spin"></div>{:else}<Icon name="check" size={14} />{/if} Save</button>
+            </div>
+            <textarea class="input mono cfg" spellcheck="false" bind:value={cfgText}></textarea>
+          {/if}
         {:else if tab === "properties"}
           {#if props === null}
             <div class="skeleton" style="height:240px"></div>
@@ -273,8 +313,8 @@
               {/each}
             </div>
           {/if}
-        {:else if tab === "content" && (sel.kind === "paper" || sel.kind === "purpur")}
-          <ServerPlugins target={{ kind: "local", id: sel.id, name: sel.name }} platform={sel.kind} mc={sel.mc_version} onfolder={() => act(() => api.openLocalServerFolder(sel.id, "plugins"))} />
+        {:else if tab === "content" && PLUGINS.includes(sel.kind)}
+          <ServerPlugins target={{ kind: "local", id: sel.id, name: sel.name }} platform={sel.kind as Platform} mc={PROXY.includes(sel.kind) ? "" : sel.mc_version} onfolder={() => act(() => api.openLocalServerFolder(sel.id, "plugins"))} />
           <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
             <button class="btn sm" onclick={() => act(() => api.openLocalServerFolder(sel.id, "datapacks"))}><Icon name="folder" size={14} /> Datapacks folder</button>
             <button class="btn sm" onclick={() => act(() => api.openLocalServerFolder(sel.id, "world"))}><Icon name="folder" size={14} /> World folder</button>
@@ -308,8 +348,9 @@
               <h3>Server</h3>
               <label class="field" style="margin-top:8px">Name<input class="input" bind:value={editName} maxlength="100" /></label>
               <label class="field" style="margin-top:10px">Memory: <b>{gb(editMem)} GB</b><input type="range" min="1024" max="32768" step="256" bind:value={editMem} /></label>
+              <label class="field" style="margin-top:10px;width:130px">Port<input class="input" type="number" min="1" max="65535" bind:value={editPort} /></label>
               <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn primary sm" onclick={saveSettings}><Icon name="check" size={14} /> Save</button></div>
-              {#if live(sel.state)}<p class="dim small">Memory changes apply on the next start.</p>{/if}
+              {#if live(sel.state)}<p class="dim small">Memory and port changes apply on the next start.</p>{/if}
             </div>
             <div class="cbox">
               <h3>Repair or remove</h3>
@@ -334,8 +375,8 @@
 {#if joinFor}
   {@const j = joinFor}
   <InstancePicker title="Play on {j.name}" subtitle="Choose the instance to join {addr(j)} with."
-    versions={[j.mc_version]} loaders={MODDED.includes(j.kind) ? [j.kind] : []}
-    createPreset={{ name: `${KIND_LABEL[j.kind]} ${j.mc_version}`, version: j.mc_version, loader: MODDED.includes(j.kind) ? j.kind : undefined }}
+    versions={PROXY.includes(j.kind) ? [] : [j.mc_version]} loaders={MODDED.includes(j.kind) ? [j.kind] : []}
+    createPreset={PROXY.includes(j.kind) ? undefined : { name: `${KIND_LABEL[j.kind]} ${j.mc_version}`, version: j.mc_version, loader: MODDED.includes(j.kind) ? j.kind : undefined }}
     onclose={() => (joinFor = null)}
     onpick={(inst) => { const a = addr(j); joinFor = null; app.launch(inst, a); }} />
 {/if}
@@ -388,6 +429,7 @@
   .cmd .input { background: transparent; border-color: transparent; }
   .cmd .input:focus { box-shadow: none; border-color: transparent; }
   .prompt { color: var(--green); font-weight: 700; padding-left: 6px; }
+  .cfg { width: 100%; height: 360px; padding: 12px 14px; font-size: 12.5px; line-height: 1.5; resize: vertical; white-space: pre; }
   .props { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 6px; max-height: 420px; overflow-y: auto; padding: 2px; }
   .prop { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 12px; min-height: 42px; border-radius: 9px; background: var(--surface); border: 1px solid transparent; }
   .prop:hover { border-color: var(--border); }

@@ -4,13 +4,15 @@
 import { PN } from "./pn";
 import { api } from "./bridge";
 
-export type Platform = "paper" | "purpur" | "spigot" | "bukkit" | "folia";
+export type Platform = "paper" | "purpur" | "spigot" | "bukkit" | "folia" | "velocity" | "bungeecord";
 export const PLATFORMS: { id: Platform; label: string }[] = [
   { id: "paper", label: "Paper" },
   { id: "purpur", label: "Purpur" },
   { id: "spigot", label: "Spigot" },
   { id: "bukkit", label: "Bukkit" },
   { id: "folia", label: "Folia" },
+  { id: "velocity", label: "Velocity" },
+  { id: "bungeecord", label: "BungeeCord" },
 ];
 /** Which plugin types each server software can load. */
 export const RUNS: Record<Platform, string[]> = {
@@ -19,6 +21,8 @@ export const RUNS: Record<Platform, string[]> = {
   spigot: ["spigot", "bukkit"],
   bukkit: ["bukkit"],
   folia: ["folia"],
+  velocity: ["velocity"],
+  bungeecord: ["bungeecord", "waterfall"],
 };
 
 export type PluginSource = "planetnation" | "modrinth";
@@ -71,7 +75,7 @@ export async function searchPlugins(source: PluginSource, q: string, platform: P
     total: r.total_hits,
     hits: r.hits.map((h: any) => ({
       source: "modrinth", id: h.project_id, title: h.title, author: h.author, description: h.description, icon: h.icon_url,
-      downloads: h.downloads, platforms: (h.categories ?? []).filter((c: string) => ["paper", "purpur", "spigot", "bukkit", "folia"].includes(c)),
+      downloads: h.downloads, platforms: (h.categories ?? []).filter((c: string) => ["paper", "purpur", "spigot", "bukkit", "folia", "velocity", "bungeecord", "waterfall"].includes(c)),
       versions: h.versions ?? [], page_url: `https://modrinth.com/plugin/${h.slug}`,
     })),
   };
@@ -175,7 +179,7 @@ export async function detectPanelServer(id: string): Promise<{ platform: Platfor
     panelCall<any>("GET", `/api/client/servers/${id}/startup`).catch(() => null),
   ]);
   const egg = String(srv?.attributes?.relationships?.egg?.attributes?.name ?? "").toLowerCase();
-  const platform = (["purpur", "folia", "paper", "spigot", "bukkit"] as Platform[]).find((p) => egg.includes(p)) ?? null;
+  const platform = egg.includes("waterfall") ? "bungeecord" : (["velocity", "bungeecord", "purpur", "folia", "paper", "spigot", "bukkit"] as Platform[]).find((p) => egg.includes(p)) ?? null;
   let mc = "";
   for (const v of startup?.data ?? []) {
     const a = v.attributes ?? {};

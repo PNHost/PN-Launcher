@@ -152,7 +152,7 @@ export interface PanelStatus {
   account?: { username?: string; email?: string; admin?: boolean } | null;
 }
 
-export type ServerKind = "vanilla" | "paper" | "purpur" | "fabric" | "quilt" | "forge" | "neoforge";
+export type ServerKind = "vanilla" | "paper" | "purpur" | "folia" | "fabric" | "quilt" | "forge" | "neoforge" | "velocity" | "bungeecord";
 export interface LocalServer {
   id: string;
   name: string;
@@ -261,12 +261,14 @@ export const api = {
   serverVersions: (kind: string) => call<string[]>("server_versions", { kind }),
   localServers: () => call<LocalServer[]>("list_local_servers"),
   createLocalServer: (spec: NewLocalServer) => call<LocalServer>("create_local_server", { spec }),
-  updateLocalServer: (id: string, name: string, memoryMb: number) => call<LocalServer>("update_local_server", { id, name, memoryMb }),
+  updateLocalServer: (id: string, name: string, memoryMb: number, port: number | null = null) => call<LocalServer>("update_local_server", { id, name, memoryMb, port }),
   reinstallLocalServer: (id: string) => call<void>("reinstall_local_server", { id }),
   deleteLocalServer: (id: string) => call<void>("delete_local_server", { id }),
   openLocalServerFolder: (id: string, sub = "") => call<void>("open_local_server_folder", { id, sub }),
   serverProperties: (id: string) => call<[string, string][]>("get_server_properties", { id }),
   saveServerProperties: (id: string, values: Record<string, string>) => call<void>("save_server_properties", { id, values }),
+  proxyConfig: (id: string) => call<string | null>("get_proxy_config", { id }),
+  saveProxyConfig: (id: string, text: string) => call<void>("save_proxy_config", { id, text }),
   copyModsToServer: (id: string, instance: string) => call<{ copied: string[]; skipped: string[] }>("copy_mods_to_server", { id, instance }),
   startLocalServer: (id: string) => call<void>("start_local_server", { id }),
   stopLocalServer: (id: string, force = false) => call<void>("stop_local_server", { id, force }),

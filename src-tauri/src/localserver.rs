@@ -19,11 +19,20 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 
-const KINDS: &[&str] = &["vanilla", "paper", "purpur", "fabric", "quilt", "forge", "neoforge"];
+const KINDS: &[&str] = &["vanilla", "paper", "purpur", "folia", "fabric", "quilt", "forge", "neoforge", "velocity", "bungeecord"];
+/// Proxies sit in front of other servers: their "version" is the proxy's own, not Minecraft's.
+fn is_proxy(kind: &str) -> bool {
+    matches!(kind, "velocity" | "bungeecord")
+}
+/// Kinds Planet Nation's jar mirror has.
+fn mirrored(kind: &str) -> bool {
+    matches!(kind, "vanilla" | "paper" | "purpur" | "folia" | "velocity" | "bungeecord")
+}
+const BUNGEE_CI: &str = "https://ci.md-5.net/job/BungeeCord/lastSuccessfulBuild/artifact/bootstrap/target/BungeeCord.jar";
 /// Planet Nation's server jar mirror (Vanilla, Paper, Purpur…). Public, no key; jars carry a hash.
 const PN_JARS: &str = concat!("https://planetnation.org", "/api/jars");
 const MOJANG_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
-const PAPER_API: &str = "https://fill.papermc.io/v3/projects/paper";
+const FILL_API: &str = "https://fill.papermc.io/v3/projects";
 const PURPUR_API: &str = "https://api.purpurmc.org/v2/purpur";
 const FABRIC_META: &str = "https://meta.fabricmc.net/v2";
 const QUILT_META: &str = "https://meta.quiltmc.org/v3";
@@ -60,6 +69,8 @@ struct Proc {
     stdin: ChildStdin,
     state: String,
     started: Instant,
+    /// `stop` for servers, `end` for proxies.
+    stop_cmd: &'static str,
 }
 
 static PROCS: LazyLock<Mutex<HashMap<String, Proc>>> = LazyLock::new(Default::default);
@@ -315,7 +326,7 @@ fn no_window(_: &mut Command) {}
 /// normal Minecraft/loader version lists instead.
 #[tauri::command]
 pub async fn server_versions(state: State<'_, AppState>, kind: String) -> Result<Vec<String>> {
-    if !matches!(kind.as_str(), "paper" | "purpur") {
+    if !matches!(kind.as_str(), "paper" | "purpur" | "folia" | "velocity" | "bungeecord") {
         return Err(AppError::msg("Use the Minecraft version list for this server type."));
     }
     let mut v = match pn_versions(&state.http, &kind).await {
@@ -334,7 +345,8 @@ async fn pn_versions(http: &reqwest::Client, project: &str) -> Result<Vec<String
     loop {
         let j = get_json(http, &format!("{PN_JARS}/{project}?limit=100&offset={offset}")).await?;
         let page = j["versions"].as_array().cloned().unwrap_or_default();
-        out.extend(page.iter().filter_map(|x| x["version"].as_str()).filter(|x| !x.contains('-')).map(String::from));
+        // Servers hide -rc/-pre test builds; proxy versions are like 4.3.2-SNAPSHOT or build-2111.
+        out.extend(page.iter().filter_map(|x| x["version"].as_str()).filter(|x| is_proxy(project) || !x.contains('-')).map(String::from));
         offset += page.len();
         if page.is_empty() || offset as u64 >= j["total"].as_u64().unwrap_or(0) || offset > 2000 {
             break;
@@ -345,18 +357,19 @@ async fn pn_versions(http: &reqwest::Client, project: &str) -> Result<Vec<String
 
 async fn official_versions(http: &reqwest::Client, kind: &str) -> Result<Vec<String>> {
     Ok(match kind {
-        "paper" => {
-            let j = get_json(http, PAPER_API).await?;
+        "paper" | "folia" | "velocity" => {
+            let j = get_json(http, &format!("{FILL_API}/{kind}")).await?;
             j["versions"]
                 .as_object()
                 .into_iter()
                 .flat_map(|m| m.values())
                 .flat_map(|a| a.as_array().into_iter().flatten())
                 .filter_map(|x| x.as_str())
-                .filter(|x| !x.contains('-'))
+                .filter(|x| is_proxy(kind) || !x.contains('-'))
                 .map(String::from)
                 .collect()
         }
+        "bungeecord" => vec!["latest".into()],
         "purpur" => {
             let j = get_json(http, PURPUR_API).await?;
             j["versions"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(String::from).collect()
@@ -498,13 +511,14 @@ async fn install(app: &AppHandle, http: &reqwest::Client, s: &mut LocalServer, d
     let lv = s.loader_version.clone().unwrap_or_default();
     push_log(app, &id, &format!("Setting up {} {}…", s.kind, mc));
 
-    let version = mojang_version(http, &mc).await?;
-    s.java_major = version["javaVersion"]["majorVersion"].as_u64().unwrap_or(8) as u32;
+    // Proxies run on any modern Java; servers need the Java their Minecraft version asks for.
+    let version = if is_proxy(&s.kind) { Value::Null } else { mojang_version(http, &mc).await? };
+    s.java_major = if is_proxy(&s.kind) { 21 } else { version["javaVersion"]["majorVersion"].as_u64().unwrap_or(8) as u32 };
     let java = ensure_java(app, http, s.java_major, &id).await?;
     push_log(app, &id, &format!("Using Java {} at {}", wanted_java(s.java_major), java.display()));
 
     let kind = s.kind.clone();
-    let mirrored = matches!(kind.as_str(), "vanilla" | "paper" | "purpur") && try_pn_jar(app, http, s, dir, &job).await;
+    let mirrored = mirrored(&kind) && try_pn_jar(app, http, s, dir, &job).await;
     match kind.as_str() {
         _ if mirrored => {
             s.launch = "jar:server.jar".into();
@@ -516,13 +530,17 @@ async fn install(app: &AppHandle, http: &reqwest::Client, s: &mut LocalServer, d
             fetch_to(app, http, url, dir, "server.jar", &job).await?;
             s.launch = "jar:server.jar".into();
         }
-        "paper" => {
-            let b = get_json(http, &format!("{PAPER_API}/versions/{mc}/builds/latest")).await?;
+        "paper" | "folia" | "velocity" => {
+            let b = get_json(http, &format!("{FILL_API}/{kind}/versions/{mc}/builds/latest")).await?;
             let url = b["downloads"]["server:default"]["url"]
                 .as_str()
-                .ok_or_else(|| AppError::msg(format!("Paper has no build for {mc}.")))?;
+                .ok_or_else(|| AppError::msg(format!("PaperMC has no {kind} build for {mc}.")))?;
             s.loader_version = b["id"].as_u64().map(|n| n.to_string());
             fetch_to(app, http, url, dir, "server.jar", &job).await?;
+            s.launch = "jar:server.jar".into();
+        }
+        "bungeecord" => {
+            fetch_to(app, http, BUNGEE_CI, dir, "server.jar", &job).await?;
             s.launch = "jar:server.jar".into();
         }
         "purpur" => {
@@ -655,7 +673,13 @@ pub async fn create_local_server(app: AppHandle, state: State<'_, AppState>, spe
         state: "installing".into(),
     };
     std::fs::write(dir.join("eula.txt"), "# Accepted in PN Launcher (https://aka.ms/MinecraftEULA)\neula=true\n")?;
-    write_properties(&dir, &spec)?;
+    if is_proxy(&spec.kind) {
+        if spec.kind == "bungeecord" {
+            set_bungee_port(&dir, spec.port)?;
+        }
+    } else {
+        write_properties(&dir, &spec)?;
+    }
     write_meta(&dir, &s)?;
     setup_in_background(app, state.http.clone(), id);
     read_meta(&dir)
@@ -717,15 +741,40 @@ pub async fn list_local_servers() -> Result<Vec<LocalServer>> {
 }
 
 #[tauri::command]
-pub async fn update_local_server(id: String, name: String, memory_mb: u32) -> Result<LocalServer> {
+pub async fn update_local_server(id: String, name: String, memory_mb: u32, port: Option<u16>) -> Result<LocalServer> {
     let dir = server_dir(&id)?;
     let mut s = read_meta(&dir)?;
     if !name.trim().is_empty() {
         s.name = name.trim().chars().take(100).collect();
     }
     s.memory_mb = memory_mb.clamp(512, 65536);
+    if let Some(p) = port.filter(|p| *p > 0 && *p != s.port) {
+        s.port = p;
+        if s.kind == "bungeecord" {
+            set_bungee_port(&dir, p)?;
+        } else if !is_proxy(&s.kind) {
+            write_meta(&dir, &s)?;
+            return save_server_properties(id.clone(), HashMap::from([("server-port".to_string(), p.to_string())])).await.and_then(|_| read_meta(&dir));
+        }
+    }
     write_meta(&dir, &s)?;
     read_meta(&dir)
+}
+
+/// BungeeCord reads its port from config.yml (`listeners: - host: 0.0.0.0:<port>`). It fills in
+/// every setting that's missing, so a fresh file only needs the listener.
+fn set_bungee_port(dir: &Path, port: u16) -> Result<()> {
+    let p = dir.join("config.yml");
+    match std::fs::read_to_string(&p) {
+        Ok(text) => {
+            let re = regex::Regex::new(r"(?m)^(\s*-?\s*host:\s*['\x22]?)([^:'\x22\s]*):\d+").unwrap();
+            let text = re.replace_all(&text, |c: &regex::Captures| format!("{}{}:{port}", &c[1], &c[2])).into_owned();
+            let qp = regex::Regex::new(r"(?m)^(\s*-?\s*query_port:\s*)\d+").unwrap();
+            std::fs::write(&p, qp.replace_all(&text, |c: &regex::Captures| format!("{}{port}", &c[1])).as_ref())?;
+        }
+        Err(_) => std::fs::write(&p, format!("listeners:\n- host: 0.0.0.0:{port}\n  query_port: {port}\n"))?,
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -869,7 +918,7 @@ pub async fn start_local_server(app: AppHandle, state: State<'_, AppState>, id: 
         return Err(AppError::msg("The server is still being set up."));
     }
     if std::net::TcpListener::bind(("0.0.0.0", s.port)).is_err() {
-        return Err(AppError::msg(format!("Port {} is already in use. Stop whatever uses it, or change the port in Properties.", s.port)));
+        return Err(AppError::msg(format!("Port {} is already in use. Stop whatever uses it, or change the port in Settings.", s.port)));
     }
     LOGS.lock().unwrap().remove(&id);
     let java = ensure_java(&app, &state.http, s.java_major.max(8), &id).await?;
@@ -883,7 +932,14 @@ pub async fn start_local_server(app: AppHandle, state: State<'_, AppState>, id: 
     } else {
         return Err(AppError::msg("This server wasn't set up completely. Delete it and create it again."));
     }
-    args.push("nogui".into());
+    match s.kind.as_str() {
+        // Velocity: the command-line port overrides velocity.toml, so it's right even on first start.
+        "velocity" => args.extend(["--port".to_string(), s.port.to_string()]),
+        "bungeecord" => set_bungee_port(&dir, s.port)?,
+        _ => args.push("nogui".into()),
+    }
+    let stop_cmd = if is_proxy(&s.kind) { "end" } else { "stop" };
+    let kind = s.kind.clone();
 
     let mut cmd = Command::new(&java);
     cmd.current_dir(&dir).args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -892,18 +948,19 @@ pub async fn start_local_server(app: AppHandle, state: State<'_, AppState>, id: 
     let pid = child.id();
     let stdin = child.stdin.take().ok_or_else(|| AppError::msg("Couldn't attach to the server."))?;
     let (out, err) = (child.stdout.take(), child.stderr.take());
-    PROCS.lock().unwrap().insert(id.clone(), Proc { pid, stdin, state: "starting".into(), started: Instant::now() });
+    PROCS.lock().unwrap().insert(id.clone(), Proc { pid, stdin, state: "starting".into(), started: Instant::now(), stop_cmd });
     set_state(&app, &id, "starting");
     push_log(&app, &id, &format!("Starting {} with {} MB of memory…", s.name, mem));
 
     let reader = |app: AppHandle, id: String, r: Box<dyn Read + Send>, watch: bool| {
+        let kind = kind.clone();
         std::thread::spawn(move || {
             let mut r = BufReader::new(r);
             let mut buf = Vec::new();
             while r.read_until(b'\n', &mut buf).map(|n| n > 0).unwrap_or(false) {
                 let line = String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_string();
                 buf.clear();
-                if watch && line.contains("Done (") && line.contains("help") {
+                if watch && is_ready(&kind, &line) {
                     set_state(&app, &id, "running");
                 }
                 push_log(&app, &id, &line);
@@ -927,6 +984,19 @@ pub async fn start_local_server(app: AppHandle, state: State<'_, AppState>, id: 
         let _ = app.emit("local-server-state", StateEvent { id: &id, state: "stopped" });
     });
     Ok(())
+}
+
+/// The console line that means the server accepts players.
+fn is_ready(kind: &str, line: &str) -> bool {
+    match kind {
+        "velocity" => line.contains("Done ("),
+        "bungeecord" => line.contains("Listening on /"),
+        _ => line.contains("Done (") && line.contains("help"),
+    }
+}
+
+fn stop_cmd(id: &str) -> &'static str {
+    PROCS.lock().unwrap().get(id).map(|p| p.stop_cmd).unwrap_or("stop")
 }
 
 fn write_stdin(id: &str, command: &str) -> Result<()> {
@@ -965,7 +1035,7 @@ pub async fn stop_local_server(app: AppHandle, id: String, force: bool) -> Resul
         force_kill(pid);
         return Ok(());
     }
-    write_stdin(&id, "stop")?;
+    write_stdin(&id, stop_cmd(&id))?;
     set_state(&app, &id, "stopping");
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(45));
@@ -1042,7 +1112,7 @@ pub fn stop_all_blocking() {
         return;
     }
     for id in &ids {
-        let _ = write_stdin(id, "stop");
+        let _ = write_stdin(id, stop_cmd(id));
     }
     let until = Instant::now() + Duration::from_secs(25);
     while Instant::now() < until && !PROCS.lock().unwrap().is_empty() {
@@ -1089,15 +1159,86 @@ mod tests {
             let h = pn_jar(&http, p, mc).await.unwrap().unwrap().2.unwrap();
             assert!(verify_hash(&f, &h).is_err());
         }
+        for (p, want) in [("folia", "26.3"), ("velocity", "4.3.1"), ("bungeecord", "build-2111")] {
+            let v = pn_versions(&http, p).await.unwrap();
+            assert!(v.iter().any(|x| x == want), "{p}: {v:?}");
+            let (url, build, hash) = pn_jar(&http, p, want).await.unwrap().expect("mirrored");
+            let bytes = http.get(&url).send().await.unwrap().bytes().await.unwrap();
+            assert!(bytes.starts_with(b"PK"), "{p} is not a jar");
+            let f = dir.join(format!("{p}.jar"));
+            std::fs::write(&f, &bytes).unwrap();
+            // The mirror sometimes lists a newer build than the file it serves; install falls back then.
+            if let Some(h) = hash.filter(|h| !h.is_empty()) {
+                if verify_hash(&f, &h).is_err() {
+                    println!("{p} {want}: mirror file doesn't match its hash (install would use the official source)");
+                }
+            }
+            println!("{p} {want}: build {build:?}, {} bytes", bytes.len());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
+    fn bungee_port() {
+        let dir = std::env::temp_dir().join(format!("pn-bungee-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        set_bungee_port(&dir, 25600).unwrap();
+        assert!(std::fs::read_to_string(dir.join("config.yml")).unwrap().contains("host: 0.0.0.0:25600"));
+        std::fs::write(dir.join("config.yml"), "servers:\n  lobby:\n    address: localhost:25565\nlisteners:\n- query_port: 25577\n  motd: '&1Hi'\n  host: 0.0.0.0:25577\n").unwrap();
+        set_bungee_port(&dir, 25601).unwrap();
+        let t = std::fs::read_to_string(dir.join("config.yml")).unwrap();
+        assert!(t.contains("host: 0.0.0.0:25601") && t.contains("query_port: 25601") && t.contains("address: localhost:25565"), "{t}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ready_lines() {
+        assert!(is_ready("paper", "[Server thread/INFO]: Done (4.2s)! For help, type \"help\""));
+        assert!(is_ready("velocity", "[INFO]: Done (1.31s)!"));
+        assert!(is_ready("bungeecord", "INFO: Listening on /0.0.0.0:25577"));
+        assert!(!is_ready("paper", "[INFO]: Done (1.31s)!"));
+    }
+
+    #[test]
     fn versions_sort() {
+        let mut p = vec!["4.3.1", "4.3.2-SNAPSHOT", "3.5.0"];
+        p.sort_by(|a, b| cmp_version(b, a));
+        assert_eq!(p, ["4.3.2-SNAPSHOT", "4.3.1", "3.5.0"]);
+        let mut b = vec!["build-2109", "build-2111", "build-2110"];
+        b.sort_by(|a, c| cmp_version(c, a));
+        assert_eq!(b, ["build-2111", "build-2110", "build-2109"]);
         let mut v = vec!["1.21.9", "1.21.10", "26.1", "1.8.8", "1.21"];
         v.sort_by(|a, b| cmp_version(b, a));
         assert_eq!(v, ["26.1", "1.21.10", "1.21.9", "1.21", "1.8.8"]);
     }
+}
+
+// ---------------- proxy config (velocity.toml / config.yml) ----------------
+
+fn proxy_config(dir: &Path) -> Result<PathBuf> {
+    let s = read_meta(dir)?;
+    match s.kind.as_str() {
+        "velocity" => Ok(dir.join("velocity.toml")),
+        "bungeecord" => Ok(dir.join("config.yml")),
+        _ => Err(AppError::msg("Only proxies have this config file.")),
+    }
+}
+
+/// The proxy's main config file as text (`None` until the proxy has started once).
+#[tauri::command]
+pub async fn get_proxy_config(id: String) -> Result<Option<String>> {
+    let p = proxy_config(&server_dir(&id)?)?;
+    Ok(std::fs::read_to_string(p).ok())
+}
+
+#[tauri::command]
+pub async fn save_proxy_config(id: String, text: String) -> Result<()> {
+    if text.len() > 512 * 1024 {
+        return Err(AppError::msg("That config is too big."));
+    }
+    let p = proxy_config(&server_dir(&id)?)?;
+    std::fs::write(p, text)?;
+    Ok(())
 }
 
 // ---------------- plugins (Paper / Purpur) ----------------

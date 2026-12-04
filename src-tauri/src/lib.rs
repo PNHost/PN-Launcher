@@ -105,6 +105,8 @@ pub fn run() {
             localserver::open_local_server_folder,
             localserver::get_server_properties,
             localserver::save_server_properties,
+            localserver::get_proxy_config,
+            localserver::save_proxy_config,
             localserver::copy_mods_to_server,
             localserver::start_local_server,
             localserver::stop_local_server,

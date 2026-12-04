@@ -8,14 +8,17 @@
 
   let { onclose, oncreated, usedPorts = [] }: { onclose: () => void; oncreated: (s: LocalServer) => void; usedPorts?: number[] } = $props();
 
-  const KINDS: { id: ServerKind; label: string; sub: string; source: string; modded?: boolean; pn?: boolean }[] = [
+  const KINDS: { id: ServerKind; label: string; sub: string; source: string; modded?: boolean; pn?: boolean; proxy?: boolean }[] = [
     { id: "vanilla", label: "Vanilla", sub: "The plain Minecraft server", source: "Mojang", pn: true },
     { id: "paper", label: "Paper", sub: "Faster, runs plugins", source: "PaperMC", pn: true },
     { id: "purpur", label: "Purpur", sub: "Paper with more options", source: "PurpurMC", pn: true },
+    { id: "folia", label: "Folia", sub: "Multithreaded Paper for big servers", source: "PaperMC", pn: true },
     { id: "fabric", label: "Fabric", sub: "Lightweight mods", source: "FabricMC", modded: true },
     { id: "quilt", label: "Quilt", sub: "Fabric-compatible mods", source: "QuiltMC", modded: true },
     { id: "forge", label: "Forge", sub: "Classic big modpacks", source: "MinecraftForge", modded: true },
     { id: "neoforge", label: "NeoForge", sub: "Modern Forge mods", source: "NeoForged", modded: true },
+    { id: "velocity", label: "Velocity", sub: "Proxy linking several servers", source: "PaperMC", pn: true, proxy: true },
+    { id: "bungeecord", label: "BungeeCord", sub: "Classic server proxy", source: "SpigotMC", pn: true, proxy: true },
   ];
 
   let kind = $state<ServerKind>("paper");
@@ -47,17 +50,18 @@
   $effect(() => {
     const k = kind;
     kindVersions = null;
-    if (k === "paper" || k === "purpur") {
+    if (k === "paper" || k === "purpur" || k === "folia" || k === "velocity" || k === "bungeecord") {
       api.serverVersions(k).then((v) => { if (k === kind) kindVersions = v; }).catch((e) => { app.error(e); kindVersions = []; });
     } else {
       kindVersions = app.versions.filter((v) => v.type === "release").map((v) => v.version);
     }
   });
   $effect(() => {
-    if (kindVersions && !kindVersions.includes(mc)) mc = kindVersions[0] ?? "";
+    // Default to the newest stable build (skip Velocity -SNAPSHOT builds).
+    if (kindVersions && !kindVersions.includes(mc)) mc = kindVersions.find((v) => !/snapshot/i.test(v)) ?? kindVersions[0] ?? "";
   });
   $effect(() => {
-    memory = info.modded ? 6144 : 4096;
+    memory = info.proxy ? 1024 : info.modded ? 6144 : 4096;
   });
 
   $effect(() => {
@@ -81,7 +85,7 @@
     try {
       const s = await api.createLocalServer({
         name, kind, mc_version: mc, loader_version: info.modded ? loaderVersion : null,
-        memory_mb: memory, port, eula, motd, gamemode, difficulty, max_players: maxPlayers, online_mode: onlineMode,
+        memory_mb: memory, port, eula, ...(info.proxy ? {} : { motd, gamemode, difficulty, max_players: maxPlayers, online_mode: onlineMode }),
       });
       app.toast(`Setting up ${s.name} — downloading ${info.label} from ${info.pn ? "Planet Nation" : info.source}`, "success");
       oncreated(s);
@@ -111,7 +115,7 @@
 
     <div class="row" style="gap:10px;flex-wrap:wrap">
       <label class="field" style="flex:1;min-width:200px">Name<input class="input" bind:value={name} maxlength="100" /></label>
-      <label class="field" style="width:150px">Minecraft
+      <label class="field" style="width:170px">{info.proxy ? `${info.label} version` : "Minecraft"}
         {#if kindVersions === null}<div class="row dim small" style="height:38px"><div class="spin"></div></div>
         {:else}
           <select class="input" bind:value={mc}>{#each kindVersions as v}<option value={v}>{v}</option>{/each}</select>
@@ -132,8 +136,12 @@
         <input type="range" min="1024" max={maxMem} step="256" bind:value={memory} />
       </label>
       <label class="field" style="width:110px">Port<input class="input" type="number" min="1" max="65535" bind:value={port} /></label>
-      <label class="field" style="width:110px">Max players<input class="input" type="number" min="1" max="1000" bind:value={maxPlayers} /></label>
+      {#if !info.proxy}<label class="field" style="width:110px">Max players<input class="input" type="number" min="1" max="1000" bind:value={maxPlayers} /></label>{/if}
     </div>
+
+    {#if info.proxy}
+      <div class="note"><Icon name="servers" size={15} /><div>A proxy lets players move between your servers. After it's created, add your servers to <span class="mono">{kind === "velocity" ? "velocity.toml" : "config.yml"}</span> (Properties tab), and give those servers other ports than the proxy.</div></div>
+    {:else}
 
     <div class="row" style="gap:10px;flex-wrap:wrap">
       <label class="field" style="flex:1;min-width:200px">Message of the day<input class="input" bind:value={motd} maxlength="120" /></label>
@@ -145,6 +153,7 @@
       </label>
     </div>
     <label class="tog"><input type="checkbox" bind:checked={onlineMode} /> Only allow players with a real Minecraft account (online mode)</label>
+    {/if}
   </div>
 
   {#snippet footer()}
@@ -171,4 +180,5 @@
   input[type="range"] { width: 100%; margin-top: 10px; }
   .link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
   .eula { margin-right: auto; }
+  .note { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.5; background: rgba(91, 140, 255, 0.1); border: 1px solid rgba(91, 140, 255, 0.3); color: var(--text-2); }
 </style>

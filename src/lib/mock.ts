@@ -244,7 +244,7 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
     case "toggle_instance_content":
       return args.enabled ? args.file.replace(/\.disabled$/, "") : `${args.file}.disabled`;
     case "server_versions":
-      return args.kind === "paper" ? ["26.3", "26.2", "26.1.2", "1.21.11", "1.21.4", "1.20.6", "1.20.4", "1.19.4", "1.8.8"] : ["26.3", "1.21.4", "1.20.4", "1.19.4", "1.16.5"];
+      return args.kind === "velocity" ? ["4.3.2-SNAPSHOT", "4.3.1", "3.5.0"] : args.kind === "bungeecord" ? ["build-2111", "build-2110"] : args.kind === "paper" ? ["26.3", "26.2", "26.1.2", "1.21.11", "1.21.4", "1.20.6", "1.20.4", "1.19.4", "1.8.8"] : ["26.3", "1.21.4", "1.20.4", "1.19.4", "1.16.5"];
     case "list_local_servers":
       return localServers.map((x) => ({ ...x }));
     case "create_local_server": {
@@ -262,7 +262,7 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
     }
     case "update_local_server": {
       const sv = localServers.find((x) => x.id === args.id);
-      Object.assign(sv, { name: args.name, memory_mb: args.memoryMb });
+      Object.assign(sv, { name: args.name, memory_mb: args.memoryMb }, args.port ? { port: args.port } : {});
       return { ...sv };
     }
     case "reinstall_local_server":
@@ -278,6 +278,11 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
       return localProps[args.id] ?? [["server-port", "25565"], ["motd", "A Minecraft server"], ["max-players", "10"], ["online-mode", "true"], ["gamemode", "survival"], ["difficulty", "easy"], ["pvp", "true"], ["white-list", "false"], ["view-distance", "10"], ["level-seed", ""]];
     case "save_server_properties":
       localProps[args.id] = Object.entries(args.values) as [string, string][];
+      return null;
+    case "get_proxy_config":
+      return localProps[`cfg:${args.id}`] ?? 'config-version = "2.7"\nbind = "0.0.0.0:25565"\nmotd = "<#09add3>A Velocity Server"\n\n[servers]\nlobby = "127.0.0.1:30066"\ntry = ["lobby"]\n';
+    case "save_proxy_config":
+      localProps[`cfg:${args.id}`] = args.text;
       return null;
     case "copy_mods_to_server":
       return { copied: ["fabric-api-0.141.jar", "lithium.jar"], skipped: ["sodium.jar", "iris.jar"] };
