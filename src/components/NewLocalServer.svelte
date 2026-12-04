@@ -8,10 +8,10 @@
 
   let { onclose, oncreated, usedPorts = [] }: { onclose: () => void; oncreated: (s: LocalServer) => void; usedPorts?: number[] } = $props();
 
-  const KINDS: { id: ServerKind; label: string; sub: string; source: string; modded?: boolean }[] = [
-    { id: "vanilla", label: "Vanilla", sub: "The plain Minecraft server", source: "Mojang" },
-    { id: "paper", label: "Paper", sub: "Faster, runs plugins", source: "PaperMC" },
-    { id: "purpur", label: "Purpur", sub: "Paper with more options", source: "PurpurMC" },
+  const KINDS: { id: ServerKind; label: string; sub: string; source: string; modded?: boolean; pn?: boolean }[] = [
+    { id: "vanilla", label: "Vanilla", sub: "The plain Minecraft server", source: "Mojang", pn: true },
+    { id: "paper", label: "Paper", sub: "Faster, runs plugins", source: "PaperMC", pn: true },
+    { id: "purpur", label: "Purpur", sub: "Paper with more options", source: "PurpurMC", pn: true },
     { id: "fabric", label: "Fabric", sub: "Lightweight mods", source: "FabricMC", modded: true },
     { id: "quilt", label: "Quilt", sub: "Fabric-compatible mods", source: "QuiltMC", modded: true },
     { id: "forge", label: "Forge", sub: "Classic big modpacks", source: "MinecraftForge", modded: true },
@@ -83,7 +83,7 @@
         name, kind, mc_version: mc, loader_version: info.modded ? loaderVersion : null,
         memory_mb: memory, port, eula, motd, gamemode, difficulty, max_players: maxPlayers, online_mode: onlineMode,
       });
-      app.toast(`Setting up ${s.name} — downloading ${info.label} from ${info.source}`, "success");
+      app.toast(`Setting up ${s.name} — downloading ${info.label} from ${info.pn ? "Planet Nation" : info.source}`, "success");
       oncreated(s);
       onclose();
     } catch (e) {
@@ -107,7 +107,7 @@
         </button>
       {/each}
     </div>
-    <div class="dim small src"><Icon name="shield" size={13} /> {info.label} is downloaded from {info.source}'s official servers.</div>
+    <div class="dim small src"><Icon name="shield" size={13} /> {#if info.pn}{info.label} comes from Planet Nation's server jar mirror (hash-checked), or straight from {info.source} if Planet Nation doesn't have that version.{:else}{info.label} is downloaded from {info.source}'s official servers.{/if}</div>
 
     <div class="row" style="gap:10px;flex-wrap:wrap">
       <label class="field" style="flex:1;min-width:200px">Name<input class="input" bind:value={name} maxlength="100" /></label>

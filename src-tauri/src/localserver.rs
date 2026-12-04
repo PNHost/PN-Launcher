@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 
 const KINDS: &[&str] = &["vanilla", "paper", "purpur", "fabric", "quilt", "forge", "neoforge"];
+/// Planet Nation's server jar mirror (Vanilla, Paper, Purpur…). Public, no key; jars carry a hash.
+const PN_JARS: &str = concat!("https://planetnation.org", "/api/jars");
 const MOJANG_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const PAPER_API: &str = "https://fill.papermc.io/v3/projects/paper";
 const PURPUR_API: &str = "https://api.purpurmc.org/v2/purpur";
@@ -313,9 +315,38 @@ fn no_window(_: &mut Command) {}
 /// normal Minecraft/loader version lists instead.
 #[tauri::command]
 pub async fn server_versions(state: State<'_, AppState>, kind: String) -> Result<Vec<String>> {
-    let mut v: Vec<String> = match kind.as_str() {
+    if !matches!(kind.as_str(), "paper" | "purpur") {
+        return Err(AppError::msg("Use the Minecraft version list for this server type."));
+    }
+    let mut v = match pn_versions(&state.http, &kind).await {
+        Ok(v) if !v.is_empty() => v,
+        _ => official_versions(&state.http, &kind).await?,
+    };
+    v.sort_by(|a, b| cmp_version(b, a));
+    v.dedup();
+    Ok(v)
+}
+
+/// Every version Planet Nation's jar mirror has for a project (it pages at 100).
+async fn pn_versions(http: &reqwest::Client, project: &str) -> Result<Vec<String>> {
+    let mut out = vec![];
+    let mut offset = 0;
+    loop {
+        let j = get_json(http, &format!("{PN_JARS}/{project}?limit=100&offset={offset}")).await?;
+        let page = j["versions"].as_array().cloned().unwrap_or_default();
+        out.extend(page.iter().filter_map(|x| x["version"].as_str()).filter(|x| !x.contains('-')).map(String::from));
+        offset += page.len();
+        if page.is_empty() || offset as u64 >= j["total"].as_u64().unwrap_or(0) || offset > 2000 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+async fn official_versions(http: &reqwest::Client, kind: &str) -> Result<Vec<String>> {
+    Ok(match kind {
         "paper" => {
-            let j = get_json(&state.http, PAPER_API).await?;
+            let j = get_json(http, PAPER_API).await?;
             j["versions"]
                 .as_object()
                 .into_iter()
@@ -327,14 +358,66 @@ pub async fn server_versions(state: State<'_, AppState>, kind: String) -> Result
                 .collect()
         }
         "purpur" => {
-            let j = get_json(&state.http, PURPUR_API).await?;
+            let j = get_json(http, PURPUR_API).await?;
             j["versions"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(String::from).collect()
         }
-        _ => return Err(AppError::msg("Use the Minecraft version list for this server type.")),
+        _ => vec![],
+    })
+}
+
+/// A jar from Planet Nation's mirror for exactly this version: (download url, build, hash).
+async fn pn_jar(http: &reqwest::Client, project: &str, mc: &str) -> Result<Option<(String, Option<String>, Option<String>)>> {
+    let j = get_json(http, &format!("{PN_JARS}/{project}?version={}&limit=5", percent_encoding::utf8_percent_encode(mc, percent_encoding::NON_ALPHANUMERIC))).await?;
+    Ok(j["versions"].as_array().into_iter().flatten().find(|v| v["version"] == mc).and_then(|v| {
+        let url = v["download_url"].as_str()?.to_string();
+        let build = v["build"].as_str().map(String::from).or_else(|| v["build"].as_u64().map(|n| n.to_string()));
+        Some((url, build, v["sha1"].as_str().map(String::from)))
+    }))
+}
+
+/// Checks a downloaded jar against the mirror's hash (40 hex = SHA-1, 64 hex = SHA-256).
+fn verify_hash(path: &Path, hash: &str) -> Result<()> {
+    use sha2::Digest;
+    let data = std::fs::read(path)?;
+    let got = match hash.len() {
+        40 => hex::encode(sha1::Sha1::digest(&data)),
+        64 => hex::encode(sha2::Sha256::digest(&data)),
+        _ => return Ok(()),
     };
-    v.sort_by(|a, b| cmp_version(b, a));
-    v.dedup();
-    Ok(v)
+    if !got.eq_ignore_ascii_case(hash) {
+        let _ = std::fs::remove_file(path);
+        return Err(AppError::msg("The downloaded server jar is damaged (hash mismatch)."));
+    }
+    Ok(())
+}
+
+/// Vanilla/Paper/Purpur: Planet Nation's mirror first; `None` means use the official source.
+async fn try_pn_jar(app: &AppHandle, http: &reqwest::Client, s: &mut LocalServer, dir: &Path, job: &str) -> bool {
+    let id = s.id.clone();
+    let res: Result<bool> = async {
+        let Some((url, build, hash)) = pn_jar(http, &s.kind, &s.mc_version).await? else { return Ok(false) };
+        push_log(app, &id, &format!("Downloading from Planet Nation: {url}"));
+        fetch_to(app, http, &url, dir, "server.jar", job).await?;
+        if let Some(h) = hash {
+            verify_hash(&dir.join("server.jar"), &h)?;
+        }
+        if s.kind != "vanilla" {
+            s.loader_version = build;
+        }
+        Ok(true)
+    }
+    .await;
+    match res {
+        Ok(true) => true,
+        Ok(false) => {
+            push_log(app, &id, &format!("Planet Nation doesn't mirror {} {} — using the official source.", s.kind, s.mc_version));
+            false
+        }
+        Err(e) => {
+            push_log(app, &id, &format!("Planet Nation download failed ({e}) — using the official source."));
+            false
+        }
+    }
 }
 
 // ---------------- install ----------------
@@ -420,7 +503,12 @@ async fn install(app: &AppHandle, http: &reqwest::Client, s: &mut LocalServer, d
     let java = ensure_java(app, http, s.java_major, &id).await?;
     push_log(app, &id, &format!("Using Java {} at {}", wanted_java(s.java_major), java.display()));
 
-    match s.kind.as_str() {
+    let kind = s.kind.clone();
+    let mirrored = matches!(kind.as_str(), "vanilla" | "paper" | "purpur") && try_pn_jar(app, http, s, dir, &job).await;
+    match kind.as_str() {
+        _ if mirrored => {
+            s.launch = "jar:server.jar".into();
+        }
         "vanilla" => {
             let url = version["downloads"]["server"]["url"]
                 .as_str()
@@ -976,6 +1064,32 @@ mod tests {
         assert_eq!(parse_major("17"), Some(17));
         assert_eq!(wanted_java(16), 17);
         assert_eq!(wanted_java(25), 25);
+    }
+
+    /// Live check of Planet Nation's jar mirror: `cargo test -- --ignored pn_jar_mirror`.
+    #[tokio::test]
+    #[ignore]
+    async fn pn_jar_mirror() {
+        let http = reqwest::Client::builder().user_agent("PNLauncher-test").build().unwrap();
+        for p in ["paper", "purpur"] {
+            let v = pn_versions(&http, p).await.unwrap();
+            assert!(v.len() > 20 && v.iter().all(|x| !x.contains('-')), "{p}: {v:?}");
+        }
+        assert!(pn_jar(&http, "vanilla", "1.0").await.unwrap().is_none());
+        let dir = std::env::temp_dir().join("pn-jar-test");
+        let _ = std::fs::create_dir_all(&dir);
+        for (p, mc) in [("vanilla", "1.21.4"), ("paper", "1.21.4")] {
+            let (url, build, hash) = pn_jar(&http, p, mc).await.unwrap().expect("mirrored");
+            let bytes = http.get(&url).send().await.unwrap().bytes().await.unwrap();
+            let f = dir.join(format!("{p}.jar"));
+            std::fs::write(&f, &bytes).unwrap();
+            verify_hash(&f, &hash.clone().unwrap()).unwrap();
+            println!("{p} {mc}: build {build:?}, {} bytes, hash ok ({} hex)", bytes.len(), hash.unwrap().len());
+            std::fs::write(&f, b"tampered").unwrap();
+            let h = pn_jar(&http, p, mc).await.unwrap().unwrap().2.unwrap();
+            assert!(verify_hash(&f, &h).is_err());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -37,7 +37,7 @@ src-tauri/
 | Skins & capes | Rust, with the account's Minecraft token from Prism | `api.minecraftservices.com/minecraft/profile/*` |
 | Server plugins | UI (`fetch`, no key) for search; Rust for downloads | `planetnation.org/api/plugins`, `api.modrinth.com/v2/search` (`project_type:plugin`) |
 | Plugin upload to a panel server | Rust, panel session | `GET /api/client/servers/<id>/files/upload` → signed Wings URL (`files` multipart, `directory=/plugins`) |
-| Local server software | Rust | `piston-meta.mojang.com`, `fill.papermc.io/v3`, `api.purpurmc.org/v2`, `meta.fabricmc.net/v2`, `meta.quiltmc.org/v3`, `maven.minecraftforge.net`, `maven.neoforged.net` |
+| Local server software | Rust | Vanilla/Paper/Purpur: `planetnation.org/api/jars/<project>?version=<mc>` first, then `piston-meta.mojang.com`, `fill.papermc.io/v3`, `api.purpurmc.org/v2`. Modded: `meta.fabricmc.net/v2`, `meta.quiltmc.org/v3`, `maven.minecraftforge.net`, `maven.neoforged.net` |
 | Java for local servers | Rust (only when no installed Java fits) | `api.adoptium.net/v3/binary/latest/<major>/ga/…/jre` |
 | Running games | Rust (process scan every 2 s) | Java processes whose command line points into `<data>/prism/instances/<id>` |
 | Launch / import / accounts | Rust → Prism CLI | `prismlauncher -d … -l <id> [-s host:port]`, `-I <archive>` |
@@ -58,6 +58,7 @@ src-tauri/
 
 - **Folder:** `<OS data dir>/PNLauncher/servers/<id>/`, with `server.json` (type, versions, memory, port, how to start), plus the normal server files.
 - **Setup** runs in the background and streams into the server console:
+  - **Vanilla, Paper, Purpur** first try Planet Nation's jar mirror (`/api/jars/<project>?version=<mc>`), verify the file against its hash (40 hex = SHA-1, 64 hex = SHA-256), and record the build. Paper/Purpur version lists come from the mirror too (paged by 100; `-rc`/`-pre` versions hidden). If the mirror lacks the version or the download/hash fails, the official source below is used and the console says so.
   - **Vanilla:** `downloads.server` from Mojang's version JSON → `server.jar`.
   - **Paper:** Fill v3 `versions/<mc>/builds/latest` → `downloads["server:default"]`.
   - **Purpur:** `/v2/purpur/<mc>/latest/download`.
