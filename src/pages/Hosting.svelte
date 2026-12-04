@@ -9,6 +9,8 @@
   import Modal from "../components/Modal.svelte";
   import InstancePicker from "../components/InstancePicker.svelte";
   import LocalServers from "../components/LocalServers.svelte";
+  import ServerPlugins from "../components/ServerPlugins.svelte";
+  import { detectPanelServer, type Platform } from "../lib/plugins";
 
   interface PServer {
     identifier: string;
@@ -32,7 +34,8 @@
   let servers = $state<PServer[] | null>(null);
   let res = $state<Record<string, Res>>({});
   let selId = $state<string | null>(null);
-  let tab = $state<"console" | "files" | "backups">("console");
+  let tab = $state<"console" | "files" | "backups" | "plugins">("console");
+  let detected = $state<{ id: string; platform: Platform | null; mc: string } | null>(null);
   let lines = $state<string[]>([]);
   let cmd = $state("");
   let consoleEl = $state<HTMLDivElement>();
@@ -114,6 +117,8 @@
     api.consoleOpen(id).then(() => (consoleState = "live")).catch((e) => { consoleState = "closed"; lines = [...lines, `\x1b[31m${e}\x1b[0m`]; });
     if (tab === "files") loadFiles();
     if (tab === "backups") loadBackups();
+    detected = null;
+    detectPanelServer(id).then((d) => { if (selId === id) detected = { id, ...d }; }).catch(() => { if (selId === id) detected = { id, platform: null, mc: "" }; });
   }
 
   async function power(signal: string, s: PServer) {
@@ -325,6 +330,7 @@
               <button class:on={tab === "console"} onclick={() => (tab = "console")}><Icon name="terminal" size={14} /> Console</button>
               <button class:on={tab === "files"} onclick={() => (tab = "files")}><Icon name="folder" size={14} /> Files</button>
               <button class:on={tab === "backups"} onclick={() => (tab = "backups")}><Icon name="archive" size={14} /> Backups</button>
+              <button class:on={tab === "plugins"} onclick={() => (tab = "plugins")}><Icon name="layers" size={14} /> Plugins</button>
             </div>
             <span class="spacer"></span>
             <button class="btn sm play" onclick={() => (joinFor = sel)}><Icon name="play" size={13} fill /> Play on this server</button>
@@ -364,6 +370,13 @@
                 {/each}
               {/if}
             </div>
+          {:else if tab === "plugins"}
+            {#if detected?.id === sel.identifier}
+              {#if detected.platform === null}<div class="dim small" style="margin-bottom:8px">Couldn't tell this server's software — plugins need Paper, Purpur, Spigot, Bukkit or Folia. Pick the right one in the plugin browser.</div>{/if}
+              <ServerPlugins target={{ kind: "panel", id: sel.identifier, name: sel.name }} platform={detected.platform ?? "paper"} mc={detected.mc} />
+            {:else}
+              <div class="skeleton" style="height:200px"></div>
+            {/if}
           {:else}
             <div class="row" style="margin-bottom:10px"><span class="dim small">Backups are stored by the panel.</span><span class="spacer"></span><button class="btn primary sm" onclick={createBackup}><Icon name="plus" size={14} /> Create backup</button></div>
             <div class="flist">

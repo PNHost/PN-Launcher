@@ -273,6 +273,11 @@ export const api = {
   localServerCommand: (id: string, command: string) => call<void>("local_server_command", { id, command }),
   localServerLog: (id: string) => call<string[]>("local_server_log", { id }),
   localServerStats: () => call<Record<string, LocalServerStats>>("local_server_stats"),
+  installServerPlugin: (id: string, url: string, filename: string) => call<string>("install_server_plugin", { id, url, filename }),
+  serverPlugins: (id: string) => call<{ file: string; size: number; enabled: boolean }[]>("list_server_plugins", { id }),
+  removeServerPlugin: (id: string, file: string) => call<void>("remove_server_plugin", { id, file }),
+  toggleServerPlugin: (id: string, file: string, enabled: boolean) => call<string>("toggle_server_plugin", { id, file, enabled }),
+  panelInstallFile: (server: string, directory: string, url: string, filename: string) => call<string>("panel_install_file", { server, directory, url, filename }),
   lanAddress: () => call<string | null>("lan_address"),
 
   panelStatus: () => call<PanelStatus>("panel_status"),

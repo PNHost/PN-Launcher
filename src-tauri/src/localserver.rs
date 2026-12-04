@@ -985,3 +985,80 @@ mod tests {
         assert_eq!(v, ["26.1", "1.21.10", "1.21.9", "1.21", "1.8.8"]);
     }
 }
+
+// ---------------- plugins (Paper / Purpur) ----------------
+
+#[derive(Serialize)]
+pub struct PluginFile {
+    file: String,
+    size: u64,
+    enabled: bool,
+}
+
+fn plugin_name(file: &str) -> Result<&str> {
+    if file.is_empty() || file.contains(['/', '\\']) || file.starts_with('.') {
+        return Err(AppError::msg("Invalid file."));
+    }
+    Ok(file)
+}
+
+/// Downloads a plugin jar into the server's `plugins/` folder.
+#[tauri::command]
+pub async fn install_server_plugin(app: AppHandle, state: State<'_, AppState>, id: String, url: String, filename: String) -> Result<String> {
+    let dir = server_dir(&id)?.join("plugins");
+    let mut name = crate::content::sanitize_filename(&filename);
+    if !name.to_ascii_lowercase().ends_with(".jar") {
+        name.push_str(".jar");
+    }
+    let job = format!("plugin:{id}:{name}");
+    emit(&app, &job, &name, 0, None, "starting");
+    let p = match download(&app, &state.http, &url, &dir, &name, &job).await {
+        Ok(p) => p,
+        Err(e) => {
+            emit(&app, &job, &name, 0, None, "error");
+            return Err(e);
+        }
+    };
+    if p != dir.join(&name) {
+        tokio::fs::rename(&p, dir.join(&name)).await?;
+    }
+    Ok(name)
+}
+
+#[tauri::command]
+pub async fn list_server_plugins(id: String) -> Result<Vec<PluginFile>> {
+    let dir = server_dir(&id)?.join("plugins");
+    let mut out: Vec<PluginFile> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .filter_map(|e| {
+            let file = e.file_name().to_string_lossy().into_owned();
+            let enabled = file.ends_with(".jar");
+            (enabled || file.ends_with(".jar.disabled")).then(|| PluginFile { size: e.metadata().map(|m| m.len()).unwrap_or(0), file, enabled })
+        })
+        .collect();
+    out.sort_by_key(|p| p.file.to_lowercase());
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn remove_server_plugin(id: String, file: String) -> Result<()> {
+    let p = server_dir(&id)?.join("plugins").join(plugin_name(&file)?);
+    std::fs::remove_file(p)?;
+    Ok(())
+}
+
+/// Enables/disables a plugin by renaming `x.jar` ⇄ `x.jar.disabled` (takes effect on restart).
+#[tauri::command]
+pub async fn toggle_server_plugin(id: String, file: String, enabled: bool) -> Result<String> {
+    let dir = server_dir(&id)?.join("plugins");
+    let file = plugin_name(&file)?;
+    let base = file.trim_end_matches(".disabled");
+    let new = if enabled { base.to_string() } else { format!("{base}.disabled") };
+    if new != file {
+        std::fs::rename(dir.join(file), dir.join(&new))?;
+    }
+    Ok(new)
+}

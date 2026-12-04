@@ -37,6 +37,7 @@ const localServers: any[] = [
   { id: "modded", name: "Fabric test server", kind: "fabric", mc_version: "26.3", loader_version: "0.17.3", memory_mb: 6144, port: 25566, java_major: 25, created: Date.now() - 3600e3, launch: "jar:fabric-server-launch.jar", path: "/demo/servers/modded", state: "stopped" },
 ];
 const localLogs: Record<string, string[]> = {};
+const localPlugins: Record<string, { file: string; size: number; enabled: boolean }[]> = { survival: [{ file: "EssentialsX-2.21.0.jar", size: 1250000, enabled: true }] };
 const localProps: Record<string, [string, string][]> = {};
 function mockLine(id: string, line: string) {
   (localLogs[id] ??= []).push(line);
@@ -211,6 +212,17 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
       if (p === "/api/client" || p.startsWith("/api/client?")) return { data: servers };
       if (p.endsWith("/resources"))
         return { attributes: { current_state: p.includes("1a7c") ? "running" : "offline", resources: { memory_bytes: 3.1e9 * Math.random() + 1e9, cpu_absolute: Math.random() * 120, disk_bytes: 12.4e9, network_rx_bytes: 4e8, network_tx_bytes: 9e8, uptime: 7.2e7 } } };
+      if (p.includes("/files/list") && p.includes("directory=%2Fplugins"))
+        return { data: (localPlugins[p.split("/")[4]] ?? []).map((x) => ({ attributes: { name: x.file, is_file: true, size: x.size, modified_at: new Date().toISOString() } })) };
+      if (p.endsWith("/startup")) return { data: [{ attributes: { env_variable: "MINECRAFT_VERSION", server_value: "1.21.4", default_value: "latest" } }] };
+      if (p.includes("include=egg")) return { attributes: { relationships: { egg: { attributes: { name: "Paper" } } } } };
+      if (p.includes("/files/delete") || p.includes("/files/rename")) {
+        const id = p.split("/")[4];
+        const body = args.body;
+        if (p.includes("delete")) localPlugins[id] = (localPlugins[id] ?? []).filter((x) => !body.files.includes(x.file));
+        else for (const f of body.files) { const x = (localPlugins[id] ?? []).find((y) => y.file === f.from); if (x) x.file = f.to; }
+        return null;
+      }
       if (p.includes("/files/list"))
         return { data: ["world", "plugins", "logs", "server.properties", "paper.jar", "eula.txt"].map((n, i) => ({ attributes: { name: n, is_file: n.includes("."), size: 1024 * (i + 1) * 77, modified_at: new Date().toISOString() } })) };
       if (p.includes("/backups")) return { data: [{ attributes: { uuid: "b1", name: "Nightly backup", bytes: 1.2e9, created_at: new Date().toISOString(), completed_at: new Date().toISOString(), is_successful: true } }] };
@@ -293,6 +305,22 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
       return localLogs[args.id] ?? [];
     case "local_server_stats":
       return Object.fromEntries(localServers.filter((x) => ["starting", "running", "stopping"].includes(x.state)).map((x) => [x.id, { state: x.state, memory: 1.4e9 + Math.random() * 2e8, cpu: 4 + Math.random() * 8, uptime: 120 }]));
+    case "install_server_plugin":
+    case "panel_install_file":
+      await wait(800);
+      (localPlugins[args.id ?? args.server] ??= []).push({ file: args.filename, size: 250000, enabled: true });
+      return args.filename;
+    case "list_server_plugins":
+      return localPlugins[args.id] ?? [];
+    case "remove_server_plugin":
+      localPlugins[args.id] = (localPlugins[args.id] ?? []).filter((p) => p.file !== args.file);
+      return null;
+    case "toggle_server_plugin": {
+      const p = (localPlugins[args.id] ?? []).find((x) => x.file === args.file)!;
+      p.enabled = args.enabled;
+      p.file = args.enabled ? p.file.replace(/\.disabled$/, "") : `${p.file}.disabled`;
+      return p.file;
+    }
     case "lan_address":
       return "192.168.1.42";
     default:

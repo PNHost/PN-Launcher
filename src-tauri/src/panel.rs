@@ -398,3 +398,57 @@ pub async fn console_close(state: State<'_, AppState>, server: String) -> Result
     }
     Ok(())
 }
+
+// ---------------- installing files (plugins) on a panel server ----------------
+
+/// Downloads a file (https only, up to 200 MB) and uploads it into a folder on a panel server
+/// through the panel's own signed upload URL — the same way the panel's file manager uploads.
+#[tauri::command]
+pub async fn panel_install_file(
+    state: State<'_, AppState>,
+    server: String,
+    directory: String,
+    url: String,
+    filename: String,
+) -> Result<String> {
+    if !valid_server_id(&server) {
+        return Err(AppError::msg("Invalid server."));
+    }
+    if !directory.starts_with('/') || directory.contains("..") || directory.contains('\\') {
+        return Err(AppError::msg("Invalid folder."));
+    }
+    let parsed = url::Url::parse(&url).map_err(|_| AppError::msg("Invalid download link."))?;
+    if parsed.scheme() != "https" {
+        return Err(AppError::msg("Only https downloads are allowed."));
+    }
+    let name = crate::content::sanitize_filename(&filename);
+    const MAX: u64 = 200 * 1024 * 1024;
+    let res = state.http.get(parsed).send().await?.error_for_status()?;
+    if res.content_length().is_some_and(|n| n > MAX) {
+        return Err(AppError::msg("That file is too big to upload (200 MB max)."));
+    }
+    let bytes = res.bytes().await?;
+    if bytes.len() as u64 > MAX {
+        return Err(AppError::msg("That file is too big to upload (200 MB max)."));
+    }
+
+    // Make sure the folder exists (ignore "already exists").
+    let dir = directory.trim_end_matches('/');
+    if let Some((parent, leaf)) = dir.rsplit_once('/') {
+        if !leaf.is_empty() {
+            let root = if parent.is_empty() { "/" } else { parent };
+            let _ = request(&state, Method::POST, &format!("/api/client/servers/{server}/files/create-folder"), Some(json!({"root": root, "name": leaf}))).await;
+        }
+    }
+    let v = request(&state, Method::GET, &format!("/api/client/servers/{server}/files/upload"), None).await?;
+    let upload = v.pointer("/attributes/url").and_then(Value::as_str).ok_or_else(|| AppError::msg("The panel did not return an upload link."))?;
+    let mut target = url::Url::parse(upload).map_err(|_| AppError::msg("The panel returned a bad upload link."))?;
+    target.query_pairs_mut().append_pair("directory", if dir.is_empty() { "/" } else { dir });
+    let part = reqwest::multipart::Part::bytes(bytes.to_vec()).file_name(name.clone());
+    let form = reqwest::multipart::Form::new().part("files", part);
+    let r = state.http.post(target).multipart(form).send().await?;
+    if !r.status().is_success() {
+        return Err(AppError::msg(format!("The server rejected the upload (HTTP {}).", r.status())));
+    }
+    Ok(name)
+}

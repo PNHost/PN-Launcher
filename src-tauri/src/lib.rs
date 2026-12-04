@@ -37,6 +37,7 @@ pub fn run() {
             panel::console_open,
             panel::console_send,
             panel::console_close,
+            panel::panel_install_file,
             // Prism engine
             prism::prism_info,
             prism::running_instances,
@@ -111,6 +112,10 @@ pub fn run() {
             localserver::local_server_log,
             localserver::local_server_stats,
             localserver::lan_address,
+            localserver::install_server_plugin,
+            localserver::list_server_plugins,
+            localserver::remove_server_plugin,
+            localserver::toggle_server_plugin,
         ])
         .build(tauri::generate_context!())
         .expect("error while running PN Launcher")

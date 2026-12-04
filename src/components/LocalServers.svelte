@@ -9,6 +9,7 @@
   import Modal from "./Modal.svelte";
   import InstancePicker from "./InstancePicker.svelte";
   import NewLocalServer from "./NewLocalServer.svelte";
+  import ServerPlugins from "./ServerPlugins.svelte";
 
   const KIND_LABEL: Record<string, string> = { vanilla: "Vanilla", paper: "Paper", purpur: "Purpur", ...LOADER_LABEL };
   const MODDED = ["fabric", "quilt", "forge", "neoforge"];
@@ -272,6 +273,12 @@
               {/each}
             </div>
           {/if}
+        {:else if tab === "content" && (sel.kind === "paper" || sel.kind === "purpur")}
+          <ServerPlugins target={{ kind: "local", id: sel.id, name: sel.name }} platform={sel.kind} mc={sel.mc_version} onfolder={() => act(() => api.openLocalServerFolder(sel.id, "plugins"))} />
+          <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
+            <button class="btn sm" onclick={() => act(() => api.openLocalServerFolder(sel.id, "datapacks"))}><Icon name="folder" size={14} /> Datapacks folder</button>
+            <button class="btn sm" onclick={() => act(() => api.openLocalServerFolder(sel.id, "world"))}><Icon name="folder" size={14} /> World folder</button>
+          </div>
         {:else if tab === "content"}
           <div class="cgrid">
             {#if MODDED.includes(sel.kind)}
@@ -282,15 +289,6 @@
                   <button class="btn primary sm" onclick={() => (copyFor = sel)}><Icon name="copy" size={14} /> Copy mods from an instance</button>
                   <button class="btn sm" onclick={() => act(() => api.openLocalServerFolder(sel.id, "mods"))}><Icon name="folder" size={14} /> Mods folder</button>
                   <button class="btn sm" onclick={() => act(() => api.openLocalServerFolder(sel.id, "config"))}><Icon name="folder" size={14} /> Config</button>
-                </div>
-              </div>
-            {:else if sel.kind !== "vanilla"}
-              <div class="cbox">
-                <h3>Plugins</h3>
-                <p class="dim small">Drop plugin .jar files into the plugins folder, then restart the server.</p>
-                <div class="row" style="gap:8px;flex-wrap:wrap">
-                  <button class="btn sm" onclick={() => act(() => api.openLocalServerFolder(sel.id, "plugins"))}><Icon name="folder" size={14} /> Plugins folder</button>
-                  <button class="btn sm" onclick={() => openUrl(`https://modrinth.com/plugins?v=${encodeURIComponent(sel.mc_version)}&g=categories:${sel.kind === "purpur" ? "purpur" : "paper"}`)}><Icon name="external" size={14} /> Find plugins on Modrinth</button>
                 </div>
               </div>
             {/if}

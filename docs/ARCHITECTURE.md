@@ -35,6 +35,8 @@ src-tauri/
 | Modrinth search & files | UI (`fetch`, CORS is open, no key) | `api.modrinth.com/v2/*` |
 | CurseForge search & files | Rust, with the Planet Nation access token | `client.planetnation.org/api/launcher/curseforge/*` (panel relay) |
 | Skins & capes | Rust, with the account's Minecraft token from Prism | `api.minecraftservices.com/minecraft/profile/*` |
+| Server plugins | UI (`fetch`, no key) for search; Rust for downloads | `planetnation.org/api/plugins`, `api.modrinth.com/v2/search` (`project_type:plugin`) |
+| Plugin upload to a panel server | Rust, panel session | `GET /api/client/servers/<id>/files/upload` → signed Wings URL (`files` multipart, `directory=/plugins`) |
 | Local server software | Rust | `piston-meta.mojang.com`, `fill.papermc.io/v3`, `api.purpurmc.org/v2`, `meta.fabricmc.net/v2`, `meta.quiltmc.org/v3`, `maven.minecraftforge.net`, `maven.neoforged.net` |
 | Java for local servers | Rust (only when no installed Java fits) | `api.adoptium.net/v3/binary/latest/<major>/ga/…/jre` |
 | Running games | Rust (process scan every 2 s) | Java processes whose command line points into `<data>/prism/instances/<id>` |
@@ -65,6 +67,13 @@ src-tauri/
 - **Java:** the major version comes from Mojang's `javaVersion.majorVersion`. The launcher looks in its own `java/` folder, Prism's `java/` folder, `JAVA_HOME` and `PATH`, preferring the exact major (or the closest newer one for Java 17+). If none fits it downloads a Temurin JRE (8, 11, 17, 21 or 25).
 - **Running:** `java -Xms… -Xmx… -jar <jar> nogui` with stdin/stdout piped. The console shows output live (last 1500 lines kept), commands go to stdin, the state changes to *Online* on the `Done (…)! For help` line. Stop sends `stop` and kills the process after 45 s. The port is checked before starting.
 - **Mods:** *Copy mods from an instance* copies enabled jars, leaving out client-only mods (`"environment": "client"` in `fabric.mod.json`/`quilt.mod.json`, `clientSideOnly=true` in NeoForge `mods.toml`).
+
+## Plugins
+
+- **Sources:** Planet Nation `/api/plugins?q=&version=` (filtered to platforms the server can run) and Modrinth search with `project_type:plugin` plus the server's loaders. Paper loads `paper`, `spigot`, `bukkit`; Purpur also `purpur`; Folia only `folia`.
+- **Install:** Modrinth picks the newest release for those loaders and the Minecraft version, then adds required dependencies (skipping ones whose jar is already there). A dependency with no matching build is reported.
+- **This PC:** jars go to `servers/<id>/plugins/`; disabling renames to `.jar.disabled`.
+- **Panel servers:** the launcher downloads the jar (https, 200 MB max) and uploads it through the panel's own signed upload link, like the panel's file manager does. Listing, removing and disabling use the panel's file API (`files/list`, `files/delete`, `files/rename`) in `/plugins`. The server's software and Minecraft version are guessed from its egg name and startup variables (`MINECRAFT_VERSION`, …) and can be changed in the browser.
 
 ## Content (like Prism Launcher)
 
@@ -100,6 +109,7 @@ src-tauri/
 | `get/save_instance_settings`, `get/save_global_settings`, `change_instance_version` | Memory, Java arguments, window size, version & loader |
 | `server_versions`, `create_local_server`, `list_local_servers`, `update_local_server`, `reinstall_local_server`, `delete_local_server` | Servers on this PC; console lines arrive on `local-server`, state on `local-server-state` |
 | `start_local_server`, `stop_local_server`, `local_server_command`, `local_server_log`, `local_server_stats`, `lan_address` | Run, stop and talk to a local server |
+| `install_server_plugin`, `list_server_plugins`, `remove_server_plugin`, `toggle_server_plugin`, `panel_install_file` | Plugins on this PC / upload a file to a panel server |
 | `get_server_properties`, `save_server_properties`, `copy_mods_to_server`, `open_local_server_folder` | Local server settings and files |
 | `install_content`, `install_modpack` | Planet Nation downloads; progress arrives on `download-progress` |
 
