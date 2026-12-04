@@ -118,6 +118,15 @@ pub fn run() {
             localserver::list_server_plugins,
             localserver::remove_server_plugin,
             localserver::toggle_server_plugin,
+            localserver::get_server_icon,
+            localserver::set_server_icon,
+            localserver::list_server_backups,
+            localserver::create_server_backup,
+            localserver::restore_server_backup,
+            localserver::delete_server_backup,
+            panel::panel_write_file,
+            panel::panel_read_file_base64,
+            panel::panel_set_icon,
         ])
         .build(tauri::generate_context!())
         .expect("error while running PN Launcher")

@@ -753,8 +753,8 @@ pub async fn update_local_server(id: String, name: String, memory_mb: u32, port:
         if s.kind == "bungeecord" {
             set_bungee_port(&dir, p)?;
         } else if !is_proxy(&s.kind) {
-            write_meta(&dir, &s)?;
-            return save_server_properties(id.clone(), HashMap::from([("server-port".to_string(), p.to_string())])).await.and_then(|_| read_meta(&dir));
+            let text = std::fs::read_to_string(dir.join("server.properties")).unwrap_or_default();
+            std::fs::write(dir.join("server.properties"), set_property(&text, "server-port", &p.to_string()))?;
         }
     }
     write_meta(&dir, &s)?;
@@ -785,61 +785,76 @@ pub async fn delete_local_server(id: String) -> Result<()> {
     }
     LOGS.lock().unwrap().remove(&id);
     std::fs::remove_dir_all(dir)?;
+    let _ = std::fs::remove_dir_all(backups_dir(&id));
     Ok(())
 }
 
 #[tauri::command]
 pub async fn open_local_server_folder(id: String, sub: String) -> Result<()> {
-    let allowed = ["", "mods", "plugins", "world", "config", "logs", "datapacks"];
+    let allowed = ["", "mods", "plugins", "world", "config", "logs", "datapacks", "backups"];
     if !allowed.contains(&sub.as_str()) {
         return Err(AppError::msg("Unknown folder."));
     }
     let dir = server_dir(&id)?;
-    let p = if sub == "datapacks" { dir.join("world").join("datapacks") } else { dir.join(&sub) };
+    let p = match sub.as_str() {
+        "datapacks" => dir.join("world").join("datapacks"),
+        "backups" => backups_dir(&id),
+        _ => dir.join(&sub),
+    };
     std::fs::create_dir_all(&p)?;
     tauri_plugin_opener::open_path(p, None::<&str>).map_err(|e| AppError::msg(e.to_string()))
 }
 
-/// server.properties as ordered key/value pairs.
+/// server.properties as raw text (`None` until it exists). Parsing and editing happen in the
+/// UI so the same editor works for servers on this PC and on the panel.
 #[tauri::command]
-pub async fn get_server_properties(id: String) -> Result<Vec<(String, String)>> {
-    let text = std::fs::read_to_string(server_dir(&id)?.join("server.properties")).unwrap_or_default();
-    Ok(text
-        .lines()
-        .filter(|l| !l.trim_start().starts_with('#') && l.contains('='))
-        .filter_map(|l| l.split_once('=').map(|(k, v)| (k.trim().to_string(), v.to_string())))
-        .collect())
+pub async fn get_server_properties(id: String) -> Result<Option<String>> {
+    match std::fs::read_to_string(server_dir(&id)?.join("server.properties")) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
 }
 
-/// Updates keys in server.properties, keeping comments and every other line as they are.
-#[tauri::command]
-pub async fn save_server_properties(id: String, values: HashMap<String, String>) -> Result<()> {
-    let dir = server_dir(&id)?;
-    let p = dir.join("server.properties");
-    let text = std::fs::read_to_string(&p).unwrap_or_default();
-    let mut left = values.clone();
+/// Sets one key in properties text, keeping every other line as it is.
+fn set_property(text: &str, key: &str, value: &str) -> String {
     let mut out = String::new();
+    let mut found = false;
     for l in text.lines() {
-        if let Some((k, _)) = l.split_once('=').filter(|_| !l.trim_start().starts_with('#')) {
-            if let Some(v) = left.remove(k.trim()) {
-                out += &format!("{}={}\n", k.trim(), v.replace(['\n', '\r'], " "));
-                continue;
-            }
+        let is_key = !l.trim_start().starts_with('#') && l.split_once('=').is_some_and(|(k, _)| k.trim() == key);
+        if is_key && !found {
+            out += &format!("{key}={value}\n");
+            found = true;
+        } else if !is_key {
+            out += l;
+            out.push('\n');
         }
-        out += l;
-        out.push('\n');
     }
-    for (k, v) in left {
-        if k.is_empty() || k.contains(['=', '\n', '\r', '#']) {
-            continue;
-        }
-        out += &format!("{k}={}\n", v.replace(['\n', '\r'], " "));
+    if !found {
+        out += &format!("{key}={value}\n");
     }
-    std::fs::write(&p, out)?;
-    if let Some(port) = values.get("server-port").and_then(|v| v.trim().parse::<u16>().ok()) {
+    out
+}
+
+/// Writes server.properties and keeps the launcher's port in sync with `server-port`.
+#[tauri::command]
+pub async fn save_server_properties(id: String, text: String) -> Result<()> {
+    if text.len() > 256 * 1024 {
+        return Err(AppError::msg("server.properties is too big."));
+    }
+    let dir = server_dir(&id)?;
+    std::fs::write(dir.join("server.properties"), &text)?;
+    let port = text
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .find(|(k, _)| k.trim() == "server-port")
+        .and_then(|(_, v)| v.trim().parse::<u16>().ok());
+    if let Some(port) = port {
         let mut s = read_meta(&dir)?;
-        s.port = port;
-        write_meta(&dir, &s)?;
+        if s.port != port {
+            s.port = port;
+            write_meta(&dir, &s)?;
+        }
     }
     Ok(())
 }
@@ -1179,6 +1194,12 @@ mod tests {
     }
 
     #[test]
+    fn property_set() {
+        assert_eq!(set_property("#c\nmotd=a\nserver-port=1\n", "server-port", "2"), "#c\nmotd=a\nserver-port=2\n");
+        assert_eq!(set_property("motd=a", "server-port", "2"), "motd=a\nserver-port=2\n");
+    }
+
+    #[test]
     fn bungee_port() {
         let dir = std::env::temp_dir().join(format!("pn-bungee-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1316,4 +1337,290 @@ pub async fn toggle_server_plugin(id: String, file: String, enabled: bool) -> Re
         std::fs::rename(dir.join(file), dir.join(&new))?;
     }
     Ok(new)
+}
+
+// ---------------- server icon ----------------
+
+/// Checks that bytes are a 64×64 PNG, the only icon Minecraft shows in the server list.
+pub(crate) fn check_server_icon(png: &[u8]) -> Result<()> {
+    const SIG: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if png.len() > 512 * 1024 || png.len() < 24 || &png[..8] != SIG || &png[12..16] != b"IHDR" {
+        return Err(AppError::msg("The server icon must be a PNG image."));
+    }
+    let w = u32::from_be_bytes(png[16..20].try_into().unwrap());
+    let h = u32::from_be_bytes(png[20..24].try_into().unwrap());
+    if (w, h) != (64, 64) {
+        return Err(AppError::msg("The server icon must be 64×64 pixels."));
+    }
+    Ok(())
+}
+
+fn b64() -> base64::engine::GeneralPurpose {
+    base64::engine::general_purpose::STANDARD
+}
+
+/// `server-icon.png` as base64, or `None` if the server has no icon.
+#[tauri::command]
+pub async fn get_server_icon(id: String) -> Result<Option<String>> {
+    use base64::Engine;
+    match std::fs::read(server_dir(&id)?.join("server-icon.png")) {
+        Ok(b) => Ok(Some(b64().encode(b))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Saves a 64×64 PNG (base64, already resized by the UI) as `server-icon.png`, or removes it when `png` is null.
+#[tauri::command]
+pub async fn set_server_icon(id: String, png: Option<String>) -> Result<()> {
+    use base64::Engine;
+    let p = server_dir(&id)?.join("server-icon.png");
+    match png {
+        None => match std::fs::remove_file(p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        },
+        Some(b) => {
+            let bytes = b64().decode(b.trim()).map_err(|_| AppError::msg("That isn't a valid image."))?;
+            check_server_icon(&bytes)?;
+            std::fs::write(p, bytes)?;
+            Ok(())
+        }
+    }
+}
+
+// ---------------- backups ----------------
+
+/// Backups live next to (not inside) the server folder so a backup never contains older backups.
+fn backups_dir(id: &str) -> PathBuf {
+    data_root().join("server-backups").join(id)
+}
+
+static BACKING_UP: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+
+#[derive(Serialize)]
+pub struct ServerBackup {
+    file: String,
+    size: u64,
+    created: u64,
+}
+
+fn backup_name(file: &str) -> Result<&str> {
+    let ok = file.starts_with("backup-") && file.ends_with(".zip") && !file.contains(['/', '\\']) && !file.contains("..");
+    if ok { Ok(file) } else { Err(AppError::msg("Invalid backup.")) }
+}
+
+/// Top-level files and folders a backup leaves out: the server software (downloaded again on
+/// "Re-download server"), libraries, caches and logs. Worlds, configs, plugins and mods are kept.
+fn skip_in_backup(top: &str, is_dir: bool) -> bool {
+    const DIRS: &[&str] = &["libraries", "versions", "cache", "logs", "crash-reports", ".fabric", ".quilt", "bundler", "debug"];
+    const FILES: &[&str] = &["server.json", "installer.log"];
+    if is_dir { DIRS.contains(&top) } else { FILES.contains(&top) || top.ends_with(".jar") || top.ends_with(".log") }
+}
+
+fn zip_server(dir: &Path, out: &Path) -> Result<()> {
+    use zip::write::SimpleFileOptions;
+    let tmp = out.with_extension("zip.part");
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&tmp)?);
+    let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).large_file(true);
+    let mut stack = vec![(dir.to_path_buf(), String::new())];
+    while let Some((path, rel)) = stack.pop() {
+        for e in std::fs::read_dir(&path)? {
+            let e = e?;
+            let name = e.file_name().to_string_lossy().into_owned();
+            let ft = e.file_type()?;
+            if ft.is_symlink() || (rel.is_empty() && skip_in_backup(&name, ft.is_dir())) {
+                continue;
+            }
+            // session.lock is held open by a running server and isn't needed to restore.
+            if name == "session.lock" {
+                continue;
+            }
+            let r = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+            if ft.is_dir() {
+                z.add_directory(format!("{r}/"), opts)?;
+                stack.push((e.path(), r));
+            } else {
+                z.start_file(&r, opts)?;
+                std::io::copy(&mut std::fs::File::open(e.path())?, &mut z)?;
+            }
+        }
+    }
+    z.finish()?;
+    std::fs::rename(tmp, out)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_server_backups(id: String) -> Result<Vec<ServerBackup>> {
+    server_dir(&id)?;
+    let mut out = vec![];
+    if let Ok(rd) = std::fs::read_dir(backups_dir(&id)) {
+        for e in rd.flatten() {
+            let file = e.file_name().to_string_lossy().into_owned();
+            if backup_name(&file).is_err() {
+                continue;
+            }
+            let created = file.trim_start_matches("backup-").trim_end_matches(".zip").parse().unwrap_or(0);
+            out.push(ServerBackup { size: e.metadata().map(|m| m.len()).unwrap_or(0), file, created });
+        }
+    }
+    out.sort_by(|a, b| b.created.cmp(&a.created));
+    Ok(out)
+}
+
+/// Zips the server. If it's running, saving is paused (`save-off` + `save-all flush`) while the
+/// world is copied, so the backup isn't caught halfway through a save.
+#[tauri::command]
+pub async fn create_server_backup(app: AppHandle, id: String) -> Result<ServerBackup> {
+    let dir = server_dir(&id)?;
+    let s = read_meta(&dir)?;
+    if s.state == "installing" {
+        return Err(AppError::msg("Wait for the server to finish setting up."));
+    }
+    if !BACKING_UP.lock().unwrap().insert(id.clone()) {
+        return Err(AppError::msg("A backup of this server is already being made."));
+    }
+    let running = s.state == "running" && !is_proxy(&s.kind);
+    let r = async {
+        if running {
+            let saves = || LOGS.lock().unwrap().get(&id).map(|b| b.iter().filter(|l| l.contains("Saved the game")).count()).unwrap_or(0);
+            let before = saves();
+            write_stdin(&id, "save-off")?;
+            write_stdin(&id, "save-all flush")?;
+            let t = Instant::now();
+            while saves() == before && t.elapsed() < Duration::from_secs(30) {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        let bdir = backups_dir(&id);
+        std::fs::create_dir_all(&bdir)?;
+        let created = now_ms();
+        let file = format!("backup-{created}.zip");
+        let out = bdir.join(&file);
+        let d2 = dir.clone();
+        let o2 = out.clone();
+        let res = tokio::task::spawn_blocking(move || zip_server(&d2, &o2)).await.map_err(|e| AppError::msg(e.to_string()))?;
+        if let Err(e) = res {
+            let _ = std::fs::remove_file(out.with_extension("zip.part"));
+            return Err(e);
+        }
+        let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+        Ok(ServerBackup { file, size, created })
+    }
+    .await;
+    if running {
+        let _ = write_stdin(&id, "save-on");
+    }
+    BACKING_UP.lock().unwrap().remove(&id);
+    if let Ok(b) = &r {
+        push_log(&app, &id, &format!("[Launcher] Backup saved ({} MB).", b.size / 1_048_576));
+    }
+    r
+}
+
+/// Puts a backup back. Every top-level file/folder in the backup replaces the current one;
+/// anything the backup doesn't contain (the server software, newer extra files) is left alone.
+#[tauri::command]
+pub async fn restore_server_backup(id: String, file: String) -> Result<()> {
+    let dir = server_dir(&id)?;
+    let zip_path = backups_dir(&id).join(backup_name(&file)?);
+    if PROCS.lock().unwrap().contains_key(&id) || INSTALLING.lock().unwrap().contains(&id) {
+        return Err(AppError::msg("Stop the server before restoring a backup."));
+    }
+    if BACKING_UP.lock().unwrap().contains(&id) {
+        return Err(AppError::msg("Wait for the backup to finish."));
+    }
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&zip_path)?)?;
+        let mut tops = std::collections::BTreeSet::new();
+        for i in 0..z.len() {
+            let f = z.by_index(i)?;
+            let p = f.enclosed_name().ok_or_else(|| AppError::msg("That backup contains an unsafe path."))?;
+            if let Some(std::path::Component::Normal(t)) = p.components().next() {
+                tops.insert(t.to_os_string());
+            }
+        }
+        for t in &tops {
+            if t == "server.json" {
+                continue;
+            }
+            let p = dir.join(t);
+            if p.is_dir() {
+                std::fs::remove_dir_all(&p)?;
+            } else if p.exists() {
+                std::fs::remove_file(&p)?;
+            }
+        }
+        for i in 0..z.len() {
+            let mut f = z.by_index(i)?;
+            let Some(rel) = f.enclosed_name() else { continue };
+            if rel == Path::new("server.json") {
+                continue;
+            }
+            let out = dir.join(rel);
+            if f.is_dir() {
+                std::fs::create_dir_all(&out)?;
+            } else {
+                if let Some(parent) = out.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::io::copy(&mut f, &mut std::fs::File::create(&out)?)?;
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| AppError::msg(e.to_string()))??;
+    // The restored server.properties may use another port.
+    if let Some(text) = get_server_properties(id.clone()).await? {
+        save_server_properties(id, text).await?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_server_backup(id: String, file: String) -> Result<()> {
+    server_dir(&id)?;
+    std::fs::remove_file(backups_dir(&id).join(backup_name(&file)?))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod backup_tests {
+    use super::*;
+
+    #[test]
+    fn icon_check() {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend(64u32.to_be_bytes());
+        png.extend(64u32.to_be_bytes());
+        assert!(check_server_icon(&png).is_ok());
+        png[19] = 32;
+        assert!(check_server_icon(&png).is_err());
+        assert!(check_server_icon(b"GIF89a.................").is_err());
+    }
+
+    #[test]
+    fn backup_roundtrip() {
+        let root = std::env::temp_dir().join(format!("pn-backup-test-{}", now_ms()));
+        let src = root.join("srv");
+        std::fs::create_dir_all(src.join("world/region")).unwrap();
+        std::fs::create_dir_all(src.join("libraries/x")).unwrap();
+        std::fs::write(src.join("world/region/r.0.0.mca"), b"region").unwrap();
+        std::fs::write(src.join("world/session.lock"), b"lock").unwrap();
+        std::fs::write(src.join("server.properties"), b"motd=hi\n").unwrap();
+        std::fs::write(src.join("paper.jar"), b"jar").unwrap();
+        std::fs::write(src.join("server.json"), b"{}").unwrap();
+        std::fs::write(src.join("libraries/x/a.jar"), b"lib").unwrap();
+        let out = root.join("backup-1.zip");
+        zip_server(&src, &out).unwrap();
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().to_string()).collect();
+        names.sort();
+        assert_eq!(names, ["server.properties", "world/", "world/region/", "world/region/r.0.0.mca"]);
+        assert!(backup_name("backup-1.zip").is_ok());
+        assert!(backup_name("../backup-1.zip").is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

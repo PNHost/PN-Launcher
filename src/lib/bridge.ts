@@ -172,6 +172,7 @@ export interface NewLocalServer {
   memory_mb: number; port: number; eula: boolean;
   motd?: string; gamemode?: string; difficulty?: string; max_players?: number; online_mode?: boolean;
 }
+export interface ServerBackup { file: string; size: number; created: number }
 export interface LocalServerStats { state: string; memory: number; cpu: number; uptime: number }
 
 export interface DownloadProgress {
@@ -265,8 +266,14 @@ export const api = {
   reinstallLocalServer: (id: string) => call<void>("reinstall_local_server", { id }),
   deleteLocalServer: (id: string) => call<void>("delete_local_server", { id }),
   openLocalServerFolder: (id: string, sub = "") => call<void>("open_local_server_folder", { id, sub }),
-  serverProperties: (id: string) => call<[string, string][]>("get_server_properties", { id }),
-  saveServerProperties: (id: string, values: Record<string, string>) => call<void>("save_server_properties", { id, values }),
+  serverProperties: (id: string) => call<string | null>("get_server_properties", { id }),
+  saveServerProperties: (id: string, text: string) => call<void>("save_server_properties", { id, text }),
+  serverIcon: (id: string) => call<string | null>("get_server_icon", { id }),
+  setServerIcon: (id: string, png: string | null) => call<void>("set_server_icon", { id, png }),
+  serverBackups: (id: string) => call<ServerBackup[]>("list_server_backups", { id }),
+  createServerBackup: (id: string) => call<ServerBackup>("create_server_backup", { id }),
+  restoreServerBackup: (id: string, file: string) => call<void>("restore_server_backup", { id, file }),
+  deleteServerBackup: (id: string, file: string) => call<void>("delete_server_backup", { id, file }),
   proxyConfig: (id: string) => call<string | null>("get_proxy_config", { id }),
   saveProxyConfig: (id: string, text: string) => call<void>("save_proxy_config", { id, text }),
   copyModsToServer: (id: string, instance: string) => call<{ copied: string[]; skipped: string[] }>("copy_mods_to_server", { id, instance }),
@@ -280,6 +287,9 @@ export const api = {
   removeServerPlugin: (id: string, file: string) => call<void>("remove_server_plugin", { id, file }),
   toggleServerPlugin: (id: string, file: string, enabled: boolean) => call<string>("toggle_server_plugin", { id, file, enabled }),
   panelInstallFile: (server: string, directory: string, url: string, filename: string) => call<string>("panel_install_file", { server, directory, url, filename }),
+  panelWriteFile: (server: string, file: string, text: string) => call<void>("panel_write_file", { server, file, text }),
+  panelReadFileBase64: (server: string, file: string) => call<string | null>("panel_read_file_base64", { server, file }),
+  panelSetIcon: (server: string, png: string) => call<void>("panel_set_icon", { server, png }),
   lanAddress: () => call<string | null>("lan_address"),
 
   panelStatus: () => call<PanelStatus>("panel_status"),

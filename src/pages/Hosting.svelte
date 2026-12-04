@@ -10,6 +10,8 @@
   import InstancePicker from "../components/InstancePicker.svelte";
   import LocalServers from "../components/LocalServers.svelte";
   import ServerPlugins from "../components/ServerPlugins.svelte";
+  import PropertiesEditor from "../components/PropertiesEditor.svelte";
+  import Backups from "../components/Backups.svelte";
   import { detectPanelServer, type Platform } from "../lib/plugins";
 
   interface PServer {
@@ -20,6 +22,7 @@
     status?: string | null;
     is_suspended?: boolean;
     limits: { memory: number; disk: number; cpu: number };
+    feature_limits?: { backups?: number };
     relationships?: { allocations?: { data: { attributes: { ip: string; ip_alias?: string | null; port: number; is_default: boolean } }[] } };
   }
   interface Res { current_state: string; resources: { memory_bytes: number; cpu_absolute: number; disk_bytes: number; network_rx_bytes: number; network_tx_bytes: number; uptime: number } }
@@ -34,7 +37,7 @@
   let servers = $state<PServer[] | null>(null);
   let res = $state<Record<string, Res>>({});
   let selId = $state<string | null>(null);
-  let tab = $state<"console" | "files" | "backups" | "plugins">("console");
+  let tab = $state<"console" | "files" | "properties" | "backups" | "plugins">("console");
   let detected = $state<{ id: string; platform: Platform | null; mc: string } | null>(null);
   let lines = $state<string[]>([]);
   let cmd = $state("");
@@ -44,7 +47,6 @@
   let hIdx = -1;
   let dir = $state("/");
   let files = $state<any[] | null>(null);
-  let backups = $state<any[] | null>(null);
   let confirmPower = $state<{ signal: string; s: PServer } | null>(null);
   let joinFor = $state<PServer | null>(null);
   let poll: ReturnType<typeof setInterval>;
@@ -112,11 +114,9 @@
     lines = [];
     dir = "/";
     files = null;
-    backups = null;
     consoleState = "connecting";
     api.consoleOpen(id).then(() => (consoleState = "live")).catch((e) => { consoleState = "closed"; lines = [...lines, `\x1b[31m${e}\x1b[0m`]; });
     if (tab === "files") loadFiles();
-    if (tab === "backups") loadBackups();
     detected = null;
     detectPanelServer(id).then((d) => { if (selId === id) detected = { id, ...d }; }).catch(() => { if (selId === id) detected = { id, platform: null, mc: "" }; });
   }
@@ -174,38 +174,8 @@
     }
   }
 
-  async function loadBackups() {
-    if (!selId) return;
-    backups = null;
-    try {
-      const r = await panelCall<{ data: { attributes: any }[] }>("GET", `/api/client/servers/${selId}/backups`);
-      backups = r.data.map((d) => d.attributes);
-    } catch (e) {
-      app.error(e);
-      backups = [];
-    }
-  }
-  async function createBackup() {
-    try {
-      await panelCall("POST", `/api/client/servers/${selId}/backups`, { name: `Launcher backup ${new Date().toLocaleString()}` });
-      app.toast("Backup started", "success");
-      setTimeout(loadBackups, 1200);
-    } catch (e) {
-      app.error(e);
-    }
-  }
-  async function downloadBackup(uuid: string) {
-    try {
-      const r = await panelCall<{ attributes: { url: string } }>("GET", `/api/client/servers/${selId}/backups/${uuid}/download`);
-      openUrl(r.attributes.url);
-    } catch (e) {
-      app.error(e);
-    }
-  }
-
   $effect(() => {
     if (tab === "files" && files === null && selId) loadFiles();
-    if (tab === "backups" && backups === null && selId) loadBackups();
   });
 
   onMount(async () => {
@@ -329,6 +299,7 @@
             <div class="seg">
               <button class:on={tab === "console"} onclick={() => (tab = "console")}><Icon name="terminal" size={14} /> Console</button>
               <button class:on={tab === "files"} onclick={() => (tab = "files")}><Icon name="folder" size={14} /> Files</button>
+              {#if detected?.platform !== "velocity" && detected?.platform !== "bungeecord"}<button class:on={tab === "properties"} onclick={() => (tab = "properties")}><Icon name="settings" size={14} /> Properties</button>{/if}
               <button class:on={tab === "backups"} onclick={() => (tab = "backups")}><Icon name="archive" size={14} /> Backups</button>
               <button class:on={tab === "plugins"} onclick={() => (tab = "plugins")}><Icon name="layers" size={14} /> Plugins</button>
             </div>
@@ -370,6 +341,8 @@
                 {/each}
               {/if}
             </div>
+          {:else if tab === "properties"}
+            <PropertiesEditor target={{ kind: "panel", id: sel.identifier, name: sel.name }} live={selRes?.current_state === "running"} />
           {:else if tab === "plugins"}
             {#if detected?.id === sel.identifier}
               {#if detected.platform === null}<div class="dim small" style="margin-bottom:8px">Couldn't tell this server's software — plugins need Paper, Purpur, Spigot, Bukkit or Folia. Pick the right one in the plugin browser.</div>{/if}
@@ -378,22 +351,7 @@
               <div class="skeleton" style="height:200px"></div>
             {/if}
           {:else}
-            <div class="row" style="margin-bottom:10px"><span class="dim small">Backups are stored by the panel.</span><span class="spacer"></span><button class="btn primary sm" onclick={createBackup}><Icon name="plus" size={14} /> Create backup</button></div>
-            <div class="flist">
-              {#if backups === null}
-                {#each Array(3) as _}<div class="skeleton" style="height:44px;border-radius:8px"></div>{/each}
-              {:else}
-                {#each backups as b (b.uuid)}
-                  <div class="frow">
-                    <Icon name="archive" size={15} />
-                    <div style="flex:1;min-width:0"><div class="clamp-1">{b.name}</div><div class="dim small">{ago(b.created_at)} · {bytes(b.bytes)}</div></div>
-                    {#if !b.completed_at}<span class="chip amber">In progress</span>{:else if !b.is_successful}<span class="chip red">Failed</span>{:else}<button class="btn ghost sm icon" aria-label="Download backup" onclick={() => downloadBackup(b.uuid)}><Icon name="download" size={14} /></button>{/if}
-                  </div>
-                {:else}
-                  <div class="dim" style="padding:14px">No backups yet.</div>
-                {/each}
-              {/if}
-            </div>
+            <Backups target={{ kind: "panel", id: sel.identifier, name: sel.name }} limit={sel.feature_limits?.backups ?? null} />
           {/if}
         </div>
       {/if}

@@ -10,6 +10,8 @@
   import InstancePicker from "./InstancePicker.svelte";
   import NewLocalServer from "./NewLocalServer.svelte";
   import ServerPlugins from "./ServerPlugins.svelte";
+  import PropertiesEditor from "./PropertiesEditor.svelte";
+  import Backups from "./Backups.svelte";
   import type { Platform } from "../lib/plugins";
 
   const KIND_LABEL: Record<string, string> = { vanilla: "Vanilla", paper: "Paper", purpur: "Purpur", folia: "Folia", velocity: "Velocity", bungeecord: "BungeeCord", ...LOADER_LABEL };
@@ -20,7 +22,7 @@
   let servers = $state<LocalServer[] | null>(null);
   let stats = $state<Record<string, LocalServerStats>>({});
   let selId = $state<string | null>(null);
-  let tab = $state<"console" | "properties" | "content" | "settings">("console");
+  let tab = $state<"console" | "properties" | "content" | "backups" | "settings">("console");
   let lines = $state<string[]>([]);
   let cmd = $state("");
   let consoleEl = $state<HTMLDivElement>();
@@ -31,9 +33,6 @@
   let joinFor = $state<LocalServer | null>(null);
   let copyFor = $state<LocalServer | null>(null);
   let confirmDelete = $state<LocalServer | null>(null);
-  let props = $state<[string, string][] | null>(null);
-  let propFilter = $state("");
-  let savingProps = $state(false);
   let editName = $state("");
   let editMem = $state(4096);
   let editPort = $state(25565);
@@ -58,14 +57,12 @@
 
   async function select(id: string) {
     selId = id;
-    props = null;
     const s = servers?.find((x) => x.id === id);
     if (s) { editName = s.name; editMem = s.memory_mb; editPort = s.port; }
     cfgText = undefined;
     lines = await api.localServerLog(id).catch(() => []);
     await tick();
     if (consoleEl) consoleEl.scrollTop = consoleEl.scrollHeight;
-    if (tab === "properties") loadProps();
   }
 
   async function act(fn: () => Promise<unknown>) {
@@ -107,24 +104,6 @@
     }
   }
 
-  async function loadProps() {
-    if (!selId) return;
-    props = await api.serverProperties(selId).catch((e) => { app.error(e); return []; });
-  }
-  async function saveProps() {
-    if (!sel || !props) return;
-    savingProps = true;
-    try {
-      await api.saveServerProperties(sel.id, Object.fromEntries(props));
-      app.toast(live(sel.state) ? "Saved — restart the server to apply" : "Properties saved", "success");
-      await load();
-    } catch (e) {
-      app.error(e);
-    } finally {
-      savingProps = false;
-    }
-  }
-
   async function saveSettings() {
     if (!sel) return;
     await act(async () => {
@@ -153,10 +132,7 @@
   }
 
   $effect(() => {
-    if (tab === "properties" && selId && sel) {
-      if (PROXY.includes(sel.kind)) { if (cfgText === undefined) loadCfg(); }
-      else if (props === null) loadProps();
-    }
+    if (tab === "properties" && selId && sel && PROXY.includes(sel.kind) && cfgText === undefined) loadCfg();
   });
 
   onMount(async () => {
@@ -190,7 +166,6 @@
       : s === "installing" ? ["accent", "Setting up"] : s === "failed" ? ["red", "Setup failed"] : ["red", "Offline"];
   const pct = (a: number, b: number) => (b > 0 ? Math.min(100, (a / b) * 100) : 0);
   const gb = (mb: number) => (mb / 1024).toFixed(mb % 1024 ? 1 : 0);
-  const BOOL = /^(true|false)$/;
 </script>
 
 {#if servers === null}
@@ -258,6 +233,7 @@
             <button class:on={tab === "console"} onclick={() => (tab = "console")}><Icon name="terminal" size={14} /> Console</button>
             <button class:on={tab === "properties"} onclick={() => (tab = "properties")}><Icon name="settings" size={14} /> {sel.kind === "velocity" ? "velocity.toml" : sel.kind === "bungeecord" ? "config.yml" : "Properties"}</button>
             <button class:on={tab === "content"} onclick={() => (tab = "content")}><Icon name="layers" size={14} /> {MODDED.includes(sel.kind) ? "Mods" : PLUGINS.includes(sel.kind) ? "Plugins" : "Datapacks"}</button>
+            <button class:on={tab === "backups"} onclick={() => (tab = "backups")}><Icon name="archive" size={14} /> Backups</button>
             <button class:on={tab === "settings"} onclick={() => (tab = "settings")}><Icon name="key" size={14} /> Settings</button>
           </div>
           <span class="spacer"></span>
@@ -288,31 +264,9 @@
             <textarea class="input mono cfg" spellcheck="false" bind:value={cfgText}></textarea>
           {/if}
         {:else if tab === "properties"}
-          {#if props === null}
-            <div class="skeleton" style="height:240px"></div>
-          {:else if !props.length}
-            <div class="dim" style="padding:14px">server.properties is created the first time the server starts.</div>
-          {:else}
-            <div class="row" style="margin-bottom:10px;gap:8px">
-              <input class="input" style="max-width:260px" placeholder="Filter properties" bind:value={propFilter} />
-              <span class="spacer"></span>
-              <button class="btn primary sm" disabled={savingProps} onclick={saveProps}>{#if savingProps}<div class="spin"></div>{:else}<Icon name="check" size={14} />{/if} Save</button>
-            </div>
-            <div class="props">
-              {#each props as p, i (p[0])}
-                {#if !propFilter || p[0].includes(propFilter.toLowerCase())}
-                  <label class="prop">
-                    <span class="mono small">{p[0]}</span>
-                    {#if BOOL.test(p[1])}
-                      <input type="checkbox" checked={p[1] === "true"} onchange={(e) => (props![i][1] = String(e.currentTarget.checked))} />
-                    {:else}
-                      <input class="input sm" bind:value={props[i][1]} />
-                    {/if}
-                  </label>
-                {/if}
-              {/each}
-            </div>
-          {/if}
+          <PropertiesEditor target={{ kind: "local", id: sel.id, name: sel.name }} live={live(sel.state)} onsaved={load} />
+        {:else if tab === "backups"}
+          <Backups target={{ kind: "local", id: sel.id, name: sel.name }} running={sel.state === "running"} stopped={sel.state === "stopped" || sel.state === "failed"} />
         {:else if tab === "content" && PLUGINS.includes(sel.kind)}
           <ServerPlugins target={{ kind: "local", id: sel.id, name: sel.name }} platform={sel.kind as Platform} mc={PROXY.includes(sel.kind) ? "" : sel.mc_version} onfolder={() => act(() => api.openLocalServerFolder(sel.id, "plugins"))} />
           <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
@@ -391,7 +345,7 @@
 {#if confirmDelete}
   {@const d = confirmDelete}
   <Modal title="Delete {d.name}?" width={420} onclose={() => (confirmDelete = null)}>
-    <p class="muted">The server, its world and its settings are deleted from this computer. This can't be undone.</p>
+    <p class="muted">The server, its world, its settings and its backups are deleted from this computer. This can't be undone.</p>
     {#snippet footer()}
       <button class="btn ghost" onclick={() => (confirmDelete = null)}>Cancel</button>
       <button class="btn danger" onclick={() => del(d)}><Icon name="trash" size={14} /> Delete</button>
@@ -430,12 +384,6 @@
   .cmd .input:focus { box-shadow: none; border-color: transparent; }
   .prompt { color: var(--green); font-weight: 700; padding-left: 6px; }
   .cfg { width: 100%; height: 360px; padding: 12px 14px; font-size: 12.5px; line-height: 1.5; resize: vertical; white-space: pre; }
-  .props { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 6px; max-height: 420px; overflow-y: auto; padding: 2px; }
-  .prop { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 12px; min-height: 42px; border-radius: 9px; background: var(--surface); border: 1px solid transparent; }
-  .prop:hover { border-color: var(--border); }
-  .prop span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
-  .prop .input { width: 150px; height: 30px; font-size: 12.5px; }
-  .prop input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; }
   .cgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .cbox { padding: 16px; border-radius: 12px; background: rgba(0, 0, 0, 0.2); border: 1px solid var(--border); display: grid; gap: 8px; align-content: start; }
   .cbox p { margin: 0; line-height: 1.55; }

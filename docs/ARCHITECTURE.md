@@ -69,6 +69,9 @@ src-tauri/
   - **Forge / NeoForge:** the official installer with `--installServer`. New versions start with `@libraries/…/unix_args.txt` (`win_args.txt` on Windows), old Forge with its `forge-*.jar`. Old Forge version names (`1.7.10-10.13.4.1614-1.7.10`) are looked up in Forge's `maven-metadata.xml`. NeoForge 1.20.1 uses the `net.neoforged:forge` coordinates.
 - **Java:** the major version comes from Mojang's `javaVersion.majorVersion`. The launcher looks in its own `java/` folder, Prism's `java/` folder, `JAVA_HOME` and `PATH`, preferring the exact major (or the closest newer one for Java 17+). If none fits it downloads a Temurin JRE (8, 11, 17, 21 or 25).
 - **Running:** `java -Xms… -Xmx… -jar <jar> nogui` with stdin/stdout piped. The console shows output live (last 1500 lines kept), commands go to stdin, the state changes to *Online* on the `Done (…)! For help` line. Stop sends `stop` and kills the process after 45 s. The port is checked before starting.
+- **server.properties:** `src/lib/serverprops.ts` lists every vanilla key with its type, default and range. The file is read as text, parsed with Java properties escaping (`\:`, `\uXXXX`), and only changed keys are written back; comments, order and unknown keys (shown under *Other*) stay as they are. Non-ASCII is written as `\uXXXX` so old servers read `§` codes correctly. The same editor works on panel servers through `files/contents` and `panel_write_file` (`files/write`, plain-text body). Saving `server-port` updates the launcher's port.
+- **Server icon:** the picked image is centre-cropped and scaled to 64×64 in the UI (pixel art without smoothing) and saved as `server-icon.png`; Rust checks it's a 64×64 PNG. On the panel it's uploaded with the signed upload link and read back through `files/download`.
+- **Backups:** zips in `server-backups/<id>/backup-<ms>.zip` (beside the servers folder, so backups never contain backups). They hold everything except the server software and things it re-creates: root `*.jar`, `libraries/`, `versions/`, `cache/`, `logs/`, `crash-reports/`, `server.json`, `session.lock`. While a server is online the launcher sends `save-off` and `save-all flush`, waits for `Saved the game` (30 s max), zips, then `save-on`. Restoring needs the server stopped: each top-level file or folder in the backup replaces the current one; anything not in the backup is left alone. Deleting a server deletes its backups. Panel backups use the panel's backup API (create, `restore` with optional `truncate`, `lock`, `download`, delete) and show the server's backup limit.
 - **Mods:** *Copy mods from an instance* copies enabled jars, leaving out client-only mods (`"environment": "client"` in `fabric.mod.json`/`quilt.mod.json`, `clientSideOnly=true` in NeoForge `mods.toml`).
 
 ## Plugins
@@ -114,7 +117,9 @@ src-tauri/
 | `start_local_server`, `stop_local_server`, `local_server_command`, `local_server_log`, `local_server_stats`, `lan_address` | Run, stop and talk to a local server |
 | `install_server_plugin`, `list_server_plugins`, `remove_server_plugin`, `toggle_server_plugin`, `panel_install_file` | Plugins on this PC / upload a file to a panel server |
 | `get_proxy_config`, `save_proxy_config` | Velocity `velocity.toml` / BungeeCord `config.yml` |
-| `get_server_properties`, `save_server_properties`, `copy_mods_to_server`, `open_local_server_folder` | Local server settings and files |
+| `get_server_properties`, `save_server_properties`, `get_server_icon`, `set_server_icon`, `copy_mods_to_server`, `open_local_server_folder` | Local server settings and files (properties are raw text) |
+| `list_server_backups`, `create_server_backup`, `restore_server_backup`, `delete_server_backup` | Local server backups |
+| `panel_write_file`, `panel_read_file_base64`, `panel_set_icon` | `server.properties` and `server-icon.png` on a panel server (only those two files) |
 | `install_content`, `install_modpack` | Planet Nation downloads; progress arrives on `download-progress` |
 
 ## Browser preview

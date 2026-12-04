@@ -432,23 +432,111 @@ pub async fn panel_install_file(
         return Err(AppError::msg("That file is too big to upload (200 MB max)."));
     }
 
+    upload(&state, &server, &directory, &name, bytes.to_vec()).await?;
+    Ok(name)
+}
+
+/// Uploads bytes into a folder on a panel server through the panel's signed upload URL.
+async fn upload(state: &AppState, server: &str, directory: &str, name: &str, bytes: Vec<u8>) -> Result<()> {
     // Make sure the folder exists (ignore "already exists").
     let dir = directory.trim_end_matches('/');
     if let Some((parent, leaf)) = dir.rsplit_once('/') {
         if !leaf.is_empty() {
             let root = if parent.is_empty() { "/" } else { parent };
-            let _ = request(&state, Method::POST, &format!("/api/client/servers/{server}/files/create-folder"), Some(json!({"root": root, "name": leaf}))).await;
+            let _ = request(state, Method::POST, &format!("/api/client/servers/{server}/files/create-folder"), Some(json!({"root": root, "name": leaf}))).await;
         }
     }
-    let v = request(&state, Method::GET, &format!("/api/client/servers/{server}/files/upload"), None).await?;
+    let v = request(state, Method::GET, &format!("/api/client/servers/{server}/files/upload"), None).await?;
     let upload = v.pointer("/attributes/url").and_then(Value::as_str).ok_or_else(|| AppError::msg("The panel did not return an upload link."))?;
     let mut target = url::Url::parse(upload).map_err(|_| AppError::msg("The panel returned a bad upload link."))?;
     target.query_pairs_mut().append_pair("directory", if dir.is_empty() { "/" } else { dir });
-    let part = reqwest::multipart::Part::bytes(bytes.to_vec()).file_name(name.clone());
+    let part = reqwest::multipart::Part::bytes(bytes).file_name(name.to_string());
     let form = reqwest::multipart::Form::new().part("files", part);
     let r = state.http.post(target).multipart(form).send().await?;
     if !r.status().is_success() {
         return Err(AppError::msg(format!("The server rejected the upload (HTTP {}).", r.status())));
     }
-    Ok(name)
+    Ok(())
+}
+
+/// Server files the launcher may read and write directly on a panel server.
+const EDITABLE: &[&str] = &["/server.properties", "/server-icon.png"];
+
+fn check_file(server: &str, file: &str) -> Result<()> {
+    if !valid_server_id(server) {
+        return Err(AppError::msg("Invalid server."));
+    }
+    if !EDITABLE.contains(&file) {
+        return Err(AppError::msg("That file can't be edited from the launcher."));
+    }
+    Ok(())
+}
+
+/// Writes a text file (server.properties) on a panel server. The panel expects the raw text as the body.
+#[tauri::command]
+pub async fn panel_write_file(state: State<'_, AppState>, server: String, file: String, text: String) -> Result<()> {
+    check_file(&server, &file)?;
+    if text.len() > 256 * 1024 {
+        return Err(AppError::msg("That file is too big."));
+    }
+    let guard = state.panel.lock().await;
+    let sess = guard.as_ref().ok_or(AppError::PanelNotConnected)?;
+    let mut url = sess.base.join(&format!("/api/client/servers/{server}/files/write")).map_err(|e| AppError::msg(e.to_string()))?;
+    url.query_pairs_mut().append_pair("file", &file);
+    let mut rb = sess
+        .client
+        .post(url)
+        .header(ACCEPT, "application/json")
+        .header(reqwest::header::CONTENT_TYPE, "text/plain")
+        .header("X-Requested-With", "XMLHttpRequest")
+        .header(ORIGIN, PANEL_URL)
+        .header(REFERER, format!("{PANEL_URL}/"));
+    if let Some(x) = xsrf_token(&sess.jar, &sess.base) {
+        rb = rb.header("X-XSRF-TOKEN", x);
+    }
+    let res = rb.body(text).send().await?;
+    let status = res.status().as_u16();
+    drop(guard);
+    if status == 401 || status == 419 {
+        *state.panel.lock().await = None;
+        return Err(AppError::PanelNotConnected);
+    }
+    if !res.status().is_success() {
+        return Err(AppError::msg(format!("The panel couldn't save {file} (HTTP {status}).")));
+    }
+    Ok(())
+}
+
+/// Reads a small binary file (the server icon) from a panel server as base64, or `None` if it doesn't exist.
+#[tauri::command]
+pub async fn panel_read_file_base64(state: State<'_, AppState>, server: String, file: String) -> Result<Option<String>> {
+    use base64::Engine;
+    check_file(&server, &file)?;
+    let q = url::form_urlencoded::byte_serialize(file.as_bytes()).collect::<String>();
+    let v = match request(&state, Method::GET, &format!("/api/client/servers/{server}/files/download?file={q}"), None).await {
+        Ok(v) => v,
+        Err(AppError::Msg(m)) if m.contains("404") || m.to_lowercase().contains("not found") || m.to_lowercase().contains("does not exist") => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let link = v.pointer("/attributes/url").and_then(Value::as_str).ok_or_else(|| AppError::msg("The panel did not return a download link."))?;
+    let link = url::Url::parse(link).map_err(|_| AppError::msg("The panel returned a bad download link."))?;
+    let res = state.http.get(link).send().await?;
+    if res.status().as_u16() == 404 {
+        return Ok(None);
+    }
+    let bytes = res.error_for_status()?.bytes().await?;
+    if bytes.len() > 1024 * 1024 {
+        return Err(AppError::msg("That file is too big."));
+    }
+    Ok(Some(base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+/// Uploads a 64×64 PNG (base64) as the panel server's `server-icon.png`.
+#[tauri::command]
+pub async fn panel_set_icon(state: State<'_, AppState>, server: String, png: String) -> Result<()> {
+    use base64::Engine;
+    check_file(&server, "/server-icon.png")?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(png.trim()).map_err(|_| AppError::msg("That isn't a valid image."))?;
+    crate::localserver::check_server_icon(&bytes)?;
+    upload(&state, &server, "/", "server-icon.png", bytes).await
 }

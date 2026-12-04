@@ -38,7 +38,9 @@ const localServers: any[] = [
 ];
 const localLogs: Record<string, string[]> = {};
 const localPlugins: Record<string, { file: string; size: number; enabled: boolean }[]> = { survival: [{ file: "EssentialsX-2.21.0.jar", size: 1250000, enabled: true }] };
-const localProps: Record<string, [string, string][]> = {};
+const localProps: Record<string, string> = {};
+const localIcons: Record<string, string | null> = {};
+const localBackups: Record<string, { file: string; size: number; created: number }[]> = {};
 function mockLine(id: string, line: string) {
   (localLogs[id] ??= []).push(line);
   emitMock("local-server", { id, line });
@@ -210,6 +212,9 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
     case "panel_request": {
       const p: string = args.path;
       if (p === "/api/client" || p.startsWith("/api/client?")) return { data: servers };
+      if (p.includes("/files/contents")) return localProps[`panel:${p.split("/")[4]}`] ?? "motd=A Planet Nation server\nserver-port=25565\ngamemode=survival\ndifficulty=normal\nmax-players=20\n";
+      if (p.includes("/files/delete") && args.body?.files?.[0] === "server-icon.png") { localIcons[`panel:${p.split("/")[4]}`] = null; return null; }
+      if (/\/backups\/[^/]+\/(restore|lock)$/.test(p) || (args.method === "DELETE" && p.includes("/backups/"))) return null;
       if (p.endsWith("/resources"))
         return { attributes: { current_state: p.includes("1a7c") ? "running" : "offline", resources: { memory_bytes: 3.1e9 * Math.random() + 1e9, cpu_absolute: Math.random() * 120, disk_bytes: 12.4e9, network_rx_bytes: 4e8, network_tx_bytes: 9e8, uptime: 7.2e7 } } };
       if (p.includes("/files/list") && p.includes("directory=%2Fplugins"))
@@ -275,9 +280,36 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
     case "open_local_server_folder":
       return null;
     case "get_server_properties":
-      return localProps[args.id] ?? [["server-port", "25565"], ["motd", "A Minecraft server"], ["max-players", "10"], ["online-mode", "true"], ["gamemode", "survival"], ["difficulty", "easy"], ["pvp", "true"], ["white-list", "false"], ["view-distance", "10"], ["level-seed", ""]];
+      return localProps[args.id] ?? "#Minecraft server properties\nserver-port=25565\nmotd=\u00a7bA \u00a7lMinecraft\u00a7r server\nmax-players=10\nonline-mode=true\ngamemode=survival\ndifficulty=easy\npvp=true\nwhite-list=false\nview-distance=10\nlevel-seed=\nlevel-type=minecraft\\:normal\nmy-plugin-setting=42\n";
     case "save_server_properties":
-      localProps[args.id] = Object.entries(args.values) as [string, string][];
+      localProps[args.id] = args.text;
+      return null;
+    case "get_server_icon":
+      return localIcons[args.id] ?? null;
+    case "set_server_icon":
+      localIcons[args.id] = args.png;
+      return null;
+    case "list_server_backups":
+      return localBackups[args.id] ?? [];
+    case "create_server_backup": {
+      await wait(1500);
+      const b = { file: `backup-${Date.now()}.zip`, size: 48e6 + Math.random() * 1e7, created: Date.now() };
+      (localBackups[args.id] ??= []).unshift(b);
+      return b;
+    }
+    case "restore_server_backup":
+      await wait(900);
+      return null;
+    case "delete_server_backup":
+      localBackups[args.id] = (localBackups[args.id] ?? []).filter((b) => b.file !== args.file);
+      return null;
+    case "panel_write_file":
+      localProps[`panel:${args.server}`] = args.text;
+      return null;
+    case "panel_read_file_base64":
+      return localIcons[`panel:${args.server}`] ?? null;
+    case "panel_set_icon":
+      localIcons[`panel:${args.server}`] = args.png;
       return null;
     case "get_proxy_config":
       return localProps[`cfg:${args.id}`] ?? 'config-version = "2.7"\nbind = "0.0.0.0:25565"\nmotd = "<#09add3>A Velocity Server"\n\n[servers]\nlobby = "127.0.0.1:30066"\ntry = ["lobby"]\n';

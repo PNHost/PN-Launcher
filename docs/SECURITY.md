@@ -53,6 +53,8 @@ If the panel account uses two-factor authentication, the panel refuses Planet Na
 - Vanilla, Paper, Purpur, Folia, Velocity and BungeeCord jars come from Planet Nation's jar mirror (`planetnation.org/api/jars`), and each one is checked against the mirror's SHA-1/SHA-256 before use. If the mirror doesn't have the version, or the download or hash check fails, the official source is used instead: `piston-meta.mojang.com` (Vanilla), `fill.papermc.io` (Paper), `api.purpurmc.org` (Purpur), `fill.papermc.io` (Folia, Velocity), `ci.md-5.net` (BungeeCord). Modded servers use `meta.fabricmc.net`, `meta.quiltmc.org`, `maven.minecraftforge.net` and `maven.neoforged.net`. Java comes from `api.adoptium.net` when no installed Java fits. None of these need an API key.
 - The Minecraft EULA must be accepted by you in the New server dialog before `eula.txt` is written.
 - Servers listen on the port you choose (all network interfaces, as Minecraft does). PN Launcher doesn't open router ports or change the firewall. Online mode is on by default.
+- Backups stay on this computer in the launcher's data folder. Restoring only writes inside that server's folder (zip paths are checked) and never replaces `server.json`.
+- On panel servers the launcher can only write `server.properties` and upload `server-icon.png` (checked to be a 64×64 PNG) directly; everything else goes through the panel's own API with your Planet Nation session. `rcon.password` is shown masked and is only stored in the server's own `server.properties`.
 - When the launcher quits, every running server gets `stop` (so the world saves) and is killed only if it hasn't stopped within 25 seconds.
 
 ## Reporting
