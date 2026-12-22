@@ -1,5 +1,5 @@
 // Global reactive app state (Svelte 5 runes).
-import { api, on, openUrl, type DownloadProgress, type Instance, type McAccount, type McVersion, type PnUser } from "./bridge";
+import { api, on, openUrl, type AppUpdate, type DownloadProgress, type Instance, type McAccount, type McVersion, type PnUser } from "./bridge";
 
 export type Page = "home" | "instances" | "browse" | "servers" | "hosting" | "skins" | "settings";
 export type GameState = "launching" | "running";
@@ -30,6 +30,8 @@ const store = {
   },
 };
 
+export const RELEASES = "https://github.com/PNHost/PN-Launcher/releases";
+
 class AppState {
   page = $state<Page>("home");
   user = $state<PnUser | null>(null);
@@ -51,6 +53,8 @@ class AppState {
   /** Jump straight to an instance page (e.g. to show a crash report). */
   openInstance = $state<{ id: string; tab: "content" | "console" | "worlds" | "screenshots" | "settings"; crash?: string | null } | null>(null);
   browseKind = $state<import("./pn").ContentKind>("modpacks");
+  /** Launcher self-update status. */
+  update = $state<AppUpdate | null>(null);
 
   private nextId = 1;
   private launchTimers: Record<string, ReturnType<typeof setTimeout>> = {};
@@ -125,7 +129,47 @@ class AppState {
     else delete this.games[id];
   }
 
+  /** Installs a launcher update now (downloads it first if needed). */
+  async updateNow() {
+    try {
+      this.update = await api.installAppUpdate();
+    } catch (e) {
+      this.error(e);
+    }
+  }
+
+  /** Toasts for launcher updates, shown as the background updater moves along. */
+  private onUpdate(s: AppUpdate) {
+    const prev = this.update;
+    this.update = s;
+    const changed = prev?.state !== s.state;
+    const v = s.version ? `PN Launcher ${s.version}` : "The update";
+    if (changed && s.state === "available" && (!s.auto || s.dev)) {
+      this.toast(`${v} is available.`, "info", s.dev ? undefined : { label: "Update now", run: () => this.updateNow() });
+    } else if (changed && s.state === "downloading") {
+      this.toast(`Downloading ${v} in the background…`, "info");
+    } else if (changed && s.state === "ready" && !s.error) {
+      // Installs right away unless a game or server is running; say so only if it has to wait.
+      setTimeout(() => {
+        if (this.update?.state === "ready" && !this.update.error) this.toast(`${v} is downloaded. It installs as soon as your game and servers are closed.`, "info");
+      }, 20000);
+    } else if (changed && s.state === "installing") {
+      const linux = navigator.userAgent.includes("Linux");
+      this.toast(`Installing ${v}. The launcher restarts in a moment${linux ? " (your system may ask for your password)" : ""}.`, "success");
+    } else if (s.error && s.error !== prev?.error && (s.state === "ready" || prev?.state === "downloading" || prev?.state === "installing")) {
+      this.toast(s.error, "error", s.state === "ready" ? { label: "Try again", run: () => this.updateNow() } : undefined);
+    }
+  }
+
   async boot() {
+    on<AppUpdate>("app-update", (s) => this.onUpdate(s));
+    api.appUpdateStatus().then((s) => {
+      this.update = s;
+      if (s.updated_from) {
+        this.toast(`Updated to PN Launcher ${s.current}.`, "success", { label: "What's new", run: () => openUrl(`${RELEASES}/tag/v${s.current}`) });
+        api.ackAppUpdate().catch(() => {});
+      }
+    }).catch(() => {});
     on<DownloadProgress>("download-progress", (p) => {
       this.downloads[p.job] = p;
       if (p.stage === "done" || p.stage === "error" || p.stage === "prism")

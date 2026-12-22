@@ -1121,6 +1121,11 @@ pub async fn lan_address() -> Result<Option<String>> {
 }
 
 /// When the launcher quits: ask every running server to save and stop, then kill stragglers.
+/// A server is running, being set up or being backed up.
+pub fn any_busy() -> bool {
+    !PROCS.lock().unwrap().is_empty() || !INSTALLING.lock().unwrap().is_empty() || !BACKING_UP.lock().unwrap().is_empty()
+}
+
 pub fn stop_all_blocking() {
     let ids: Vec<String> = PROCS.lock().unwrap().keys().cloned().collect();
     if ids.is_empty() {

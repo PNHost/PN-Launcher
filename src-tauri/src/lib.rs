@@ -1,3 +1,4 @@
+mod appupdate;
 mod auth;
 mod config;
 mod content;
@@ -18,9 +19,11 @@ mod state;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state::AppState::new())
         .setup(|app| {
             prism::start_monitor(app.handle().clone());
+            appupdate::start(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -127,6 +130,12 @@ pub fn run() {
             panel::panel_write_file,
             panel::panel_read_file_base64,
             panel::panel_set_icon,
+            // Launcher updates
+            appupdate::app_update_status,
+            appupdate::check_app_update,
+            appupdate::install_app_update,
+            appupdate::set_auto_update,
+            appupdate::ack_app_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while running PN Launcher")

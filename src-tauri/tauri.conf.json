@@ -56,6 +56,18 @@
       "deb": {
         "depends": []
       }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgxRTNBRkI0MUQ3MEY4NjgKUldSbytIQWR0Sy9qZ1JQNEt2L3BvbWM3eFNXT3oxVnA1QUlvYjlPa1UrMGZPMjB4QnovUndUQTUK",
+      "endpoints": [
+        "https://github.com/PNHost/PN-Launcher/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

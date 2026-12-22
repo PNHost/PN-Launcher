@@ -518,6 +518,11 @@ pub fn start_monitor(app: AppHandle) {
     });
 }
 
+/// A game from any instance is running.
+pub fn any_running() -> bool {
+    !RUNNING.lock().unwrap().is_empty()
+}
+
 fn is_running(id: &str) -> bool {
     RUNNING.lock().unwrap().contains_key(id) || scan_running().contains_key(id)
 }

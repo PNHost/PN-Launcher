@@ -90,6 +90,15 @@ src-tauri/
 - **Updates:** Modrinth uses `POST /v2/version_files/update` (by file hash, one request). CurseForge checks the newest matching file per project through the Planet Nation relay. **Update all** replaces the old file and its metadata.
 - **Modpacks:** Modrinth `.mrpack` packs install natively. CurseForge and other formats go to Prism's importer. You can choose the modpack version before installing.
 
+## Launcher updates
+
+- `appupdate.rs` uses `tauri-plugin-updater` with `https://github.com/PNHost/PN-Launcher/releases/latest/download/latest.json`. The public key in `tauri.conf.json` verifies every download; unsigned or wrongly signed files are refused.
+- **Schedule:** first check 20 s after start, then every 4 h, while auto update is on (`launcher.json` in the data folder, default on). The setting can be changed in Settings; Check now works either way.
+- **Auto update on:** download in the background (progress on the `app-update` event), then wait until no game (`prism::any_running`), local server, server setup or backup (`localserver::any_busy`) is running, then install and restart. Windows runs the installer in passive mode (progress bar, no questions). macOS and the Linux AppImage are replaced in place. The Linux .deb is installed with `pkexec dpkg -i`, which shows the system password prompt; if it's cancelled, that version isn't retried automatically, and Settings shows Install now.
+- **Auto update off:** the user is told a version is available, with an Update now button.
+- **After an update:** `launcher.json` remembers the version updated from, so the next start shows "Updated to …" with a What's new link.
+- Development builds check but never install.
+
 ## IPC commands
 
 | Command | Purpose |
@@ -120,6 +129,7 @@ src-tauri/
 | `get_server_properties`, `save_server_properties`, `get_server_icon`, `set_server_icon`, `copy_mods_to_server`, `open_local_server_folder` | Local server settings and files (properties are raw text) |
 | `list_server_backups`, `create_server_backup`, `restore_server_backup`, `delete_server_backup` | Local server backups |
 | `panel_write_file`, `panel_read_file_base64`, `panel_set_icon` | `server.properties` and `server-icon.png` on a panel server (only those two files) |
+| `app_update_status`, `check_app_update`, `install_app_update`, `set_auto_update`, `ack_app_update` | Launcher self-update; status changes arrive on `app-update` |
 | `install_content`, `install_modpack` | Planet Nation downloads; progress arrives on `download-progress` |
 
 ## Browser preview

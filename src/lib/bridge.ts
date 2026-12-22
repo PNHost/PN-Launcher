@@ -172,6 +172,18 @@ export interface NewLocalServer {
   memory_mb: number; port: number; eula: boolean;
   motd?: string; gamemode?: string; difficulty?: string; max_players?: number; online_mode?: boolean;
 }
+export interface AppUpdate {
+  current: string;
+  auto: boolean;
+  state: "idle" | "checking" | "up_to_date" | "available" | "downloading" | "ready" | "installing" | "error";
+  version: string | null;
+  notes: string | null;
+  progress: number | null;
+  error: string | null;
+  last_check: number | null;
+  updated_from: string | null;
+  dev: boolean;
+}
 export interface ServerBackup { file: string; size: number; created: number }
 export interface LocalServerStats { state: string; memory: number; cpu: number; uptime: number }
 
@@ -291,6 +303,11 @@ export const api = {
   panelReadFileBase64: (server: string, file: string) => call<string | null>("panel_read_file_base64", { server, file }),
   panelSetIcon: (server: string, png: string) => call<void>("panel_set_icon", { server, png }),
   lanAddress: () => call<string | null>("lan_address"),
+  appUpdateStatus: () => call<AppUpdate>("app_update_status"),
+  checkAppUpdate: () => call<AppUpdate>("check_app_update"),
+  installAppUpdate: () => call<AppUpdate>("install_app_update"),
+  setAutoUpdate: (enabled: boolean) => call<AppUpdate>("set_auto_update", { enabled }),
+  ackAppUpdate: () => call<void>("ack_app_update"),
 
   panelStatus: () => call<PanelStatus>("panel_status"),
   panelConnect: () => call<PanelStatus["account"]>("panel_connect"),

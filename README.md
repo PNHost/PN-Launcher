@@ -22,6 +22,7 @@
 | **Game Hosting** | Start, stop and restart your Planet Nation game servers, see live CPU, RAM and disk, use the live console, browse and download files, and make backups. You connect through the panel's own Planet Nation SSO. |
 | **Servers on this PC** | Host a server on your own computer from the Hosting page (**This PC**): Vanilla, Paper, Purpur, Folia, Fabric, Quilt, Forge or NeoForge, plus **Velocity** and **BungeeCord** proxies (with a built-in editor for `velocity.toml` / `config.yml`). Vanilla, Paper, Purpur, Folia, Velocity and BungeeCord jars come from Planet Nation's server jar mirror (hash-checked), falling back to Mojang, PaperMC and PurpurMC; Fabric, Quilt, Forge and NeoForge come from their official sources, and the right Java is picked or downloaded from Eclipse Adoptium. Live console, CPU/RAM, an editor for every `server.properties` setting with a server list preview, server icon, backups (create, restore, delete), copy mods from an instance (client-only mods are left out), LAN address, and one-click **Play on this server**. |
 | **Plugins** | Search and install Paper/Purpur/Spigot/Bukkit/Folia and Velocity/BungeeCord plugins from **Modrinth** and **Planet Nation**, for servers on this PC and for Planet Nation panel servers (Hosting → Plugins). Required Modrinth dependencies come along; installed plugins can be disabled or removed. |
+| **Auto update** | The launcher updates itself from GitHub Releases: new versions download in the background and install when no game or server is running, then the launcher restarts. Turn it off in Settings → Launcher updates to just be notified, and check by hand any time. Updates are signed and verified. |
 | **Panel server settings** | For Planet Nation panel servers: the same `server.properties` editor and server icon (Hosting → Properties), and backups you can create, restore, lock, download or delete. |
 | **Live game state** | Instances show **Starting… → Running**, with a Stop button. Joining a server while that instance is already open offers to restart and join. |
 | **Modern UI** | Dark, glassy design with page transitions, animated backgrounds, skeleton loading and micro-interactions. |
@@ -63,8 +64,13 @@ sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev
 
 Before the first real sign-in, register the launcher with Planet Nation. See [docs/PLANET-NATION-SETUP.md](docs/PLANET-NATION-SETUP.md).
 
+## Releasing
+
+Push a tag like `v0.1.16`. The build workflow sets the app's version from the tag, builds every platform, signs the update files and publishes the release once all platforms are done. Installed launchers then update themselves. See [docs/RELEASING.md](docs/RELEASING.md) for the one-time signing key setup.
+
 ## Documentation
 
+- [Releasing and auto update](docs/RELEASING.md): tags, the signing key, and how updates reach players.
 - [Planet Nation setup](docs/PLANET-NATION-SETUP.md): register the login app and configure the client ID.
 - [Security model](docs/SECURITY.md): what is and isn't stored, and why.
 - [Architecture](docs/ARCHITECTURE.md): modules, IPC commands, data flow.

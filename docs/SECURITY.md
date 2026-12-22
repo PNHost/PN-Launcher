@@ -57,6 +57,12 @@ If the panel account uses two-factor authentication, the panel refuses Planet Na
 - On panel servers the launcher can only write `server.properties` and upload `server-icon.png` (checked to be a 64×64 PNG) directly; everything else goes through the panel's own API with your Planet Nation session. `rcon.password` is shown masked and is only stored in the server's own `server.properties`.
 - When the launcher quits, every running server gets `stop` (so the world saves) and is killed only if it hasn't stopped within 25 seconds.
 
+## Launcher updates
+
+- Updates come only from this repository's GitHub releases and are installed only if their signature matches the public key built into the launcher. The private signing key lives only in the repository's Actions secrets and on the maintainer's computer, never in the repo or the app.
+- Nothing about the user is sent when checking: it's a plain download of `latest.json`.
+- On Linux .deb installs, the system's own password prompt (pkexec) is used; the launcher never sees the password.
+
 ## Reporting
 
 Please report vulnerabilities privately to a Planet Nation admin.

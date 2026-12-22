@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { fly } from "svelte/transition";
-  import { app } from "../lib/app.svelte";
+  import { app, RELEASES } from "../lib/app.svelte";
+  import { ago } from "../lib/format";
   import { api, openUrl, inTauri, type PrismInfo, type PanelStatus, type GlobalSettings } from "../lib/bridge";
   import { avatar, PN } from "../lib/pn";
   import Icon from "../components/Icon.svelte";
@@ -58,6 +59,28 @@
   }
   const gb = (mb: number) => (mb / 1024).toFixed(mb % 1024 ? 1 : 0);
   onMount(load);
+
+  let checking = $state(false);
+  async function checkNow() {
+    checking = true;
+    try {
+      app.update = await api.checkAppUpdate();
+      if (app.update.state === "up_to_date") app.toast(`You have the newest PN Launcher (${app.update.current}).`, "success");
+    } catch (e) {
+      app.error(e);
+    } finally {
+      checking = false;
+    }
+  }
+  async function setAuto(on: boolean) {
+    try {
+      app.update = await api.setAutoUpdate(on);
+    } catch (e) {
+      app.error(e);
+    }
+  }
+  const u = $derived(app.update);
+  const working = $derived(u?.state === "checking" || u?.state === "downloading" || u?.state === "installing");
 
   async function disconnectPanel() {
     await api.panelDisconnect().catch((e) => app.error(e));
@@ -135,6 +158,51 @@
       {/if}
     </section>
 
+    <section class="glass box" in:fly={{ y: 16, duration: 400, delay: 150 }}>
+      <div class="bh"><Icon name="download" size={18} /><h2>Launcher updates</h2></div>
+      {#if u}
+        <div class="row" style="gap:12px;align-items:flex-start">
+          <div style="flex:1;min-width:0">
+            <div><b>PN Launcher {u.current}</b></div>
+            <div class="dim small" style="margin-top:3px">
+              {#if u.state === "checking"}Checking for updates…
+              {:else if u.state === "downloading"}Downloading {u.version}… {Math.round((u.progress ?? 0) * 100)}%
+              {:else if u.state === "ready"}{u.version} is downloaded{u.error ? "" : " and installs when your game and servers are closed"}.
+              {:else if u.state === "installing"}Installing {u.version}. The launcher restarts in a moment.
+              {:else if u.state === "available"}{u.version} is available.
+              {:else if u.state === "up_to_date"}You have the newest version.
+              {:else if u.state === "error"}{u.error}
+              {:else}Checks shortly after the launcher starts, then every few hours.{/if}
+              {#if u.last_check && u.state !== "checking" && u.state !== "downloading"} · checked {ago(u.last_check)}{/if}
+            </div>
+            {#if u.state === "ready" && u.error}<div class="small" style="color:var(--red, #ff7a90);margin-top:4px">{u.error}</div>{/if}
+          </div>
+          {#if (u.state === "available" || u.state === "ready") && !u.dev}
+            <button class="btn primary sm" disabled={working} onclick={() => app.updateNow()}><Icon name="download" size={14} /> {u.state === "ready" ? "Install now" : "Update now"}</button>
+          {/if}
+          <button class="btn sm" disabled={working || checking} onclick={checkNow}>{#if u.state === "checking" || checking}<div class="spin" style="width:13px;height:13px"></div>{:else}<Icon name="refresh" size={14} />{/if} Check now</button>
+        </div>
+        {#if u.state === "downloading"}<div class="ubar"><div style="width:{Math.round((u.progress ?? 0) * 100)}%"></div></div>{/if}
+        {#if u.notes && (u.state === "available" || u.state === "ready" || u.state === "downloading")}<div class="notes small">{u.notes}</div>{/if}
+
+        <label class="toggle">
+          <input type="checkbox" checked={u.auto} onchange={(e) => setAuto(e.currentTarget.checked)} />
+          <span class="sw"></span>
+          <span>
+            <span>Install updates automatically</span>
+            <span class="dim small">New versions download in the background and install by themselves when no game or server is running. Turn off to just be told about them.</span>
+          </span>
+        </label>
+        <div class="row small" style="margin-top:10px;gap:12px">
+          <a href={RELEASES} data-external>All releases</a>
+          {#if u.dev}<span class="dim">Development build: updates are checked but not installed.</span>{/if}
+        </div>
+        <p class="dim small" style="margin:10px 0 0">Updates are signed by Planet Nation and checked before installing. On Linux, the .deb version asks for your password to install; the AppImage updates without asking.</p>
+      {:else}
+        <div class="skeleton" style="height:120px"></div>
+      {/if}
+    </section>
+
     <section class="glass box" in:fly={{ y: 16, duration: 400, delay: 180 }}>
       <div class="bh"><Icon name="shield" size={18} /><h2>Privacy & security</h2></div>
       <ul class="sec">
@@ -153,7 +221,7 @@
     </section>
   </div>
 
-  <p class="dim small about">PN Launcher 0.1.0 · Powered by <a href="https://prismlauncher.org" data-external>Prism Launcher</a> · {inTauri ? "Desktop" : "Browser preview"} · Not affiliated with Mojang or Microsoft.</p>
+  <p class="dim small about">PN Launcher {app.update?.current ?? ""} · Powered by <a href="https://prismlauncher.org" data-external>Prism Launcher</a> · {inTauri ? "Desktop" : "Browser preview"} · Not affiliated with Mojang or Microsoft.</p>
 </div>
 
 <style>
@@ -169,4 +237,15 @@
   .sec li { display: flex; gap: 10px; align-items: flex-start; color: var(--text-2); font-size: 13px; line-height: 1.5; }
   .sec li :global(svg) { color: var(--green); margin-top: 3px; }
   .about { margin-top: 26px; text-align: center; }
+  .ubar { height: 6px; margin-top: 12px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+  .ubar div { height: 100%; background: var(--grad); transition: width 0.4s var(--ease); }
+  .notes { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface); color: var(--text-2); white-space: pre-wrap; line-height: 1.5; }
+  .toggle { display: flex; gap: 12px; align-items: flex-start; margin-top: 16px; padding: 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); cursor: pointer; }
+  .toggle > span:last-child { display: grid; gap: 3px; }
+  .toggle input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .sw { position: relative; width: 36px; height: 21px; flex: none; margin-top: 1px; border-radius: 21px; background: rgba(255, 255, 255, 0.12); transition: background 0.2s; }
+  .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 15px; height: 15px; border-radius: 50%; background: white; transition: transform 0.2s var(--ease); }
+  .toggle input:checked + .sw { background: var(--accent); }
+  .toggle input:checked + .sw::after { transform: translateX(15px); }
+  .toggle input:focus-visible + .sw { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

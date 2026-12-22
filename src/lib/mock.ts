@@ -39,6 +39,7 @@ const localServers: any[] = [
 const localLogs: Record<string, string[]> = {};
 const localPlugins: Record<string, { file: string; size: number; enabled: boolean }[]> = { survival: [{ file: "EssentialsX-2.21.0.jar", size: 1250000, enabled: true }] };
 const localProps: Record<string, string> = {};
+const mockUpdate: any = { current: "0.1.15", auto: true, state: "idle", version: null, notes: null, progress: null, error: null, last_check: null, updated_from: null, dev: false };
 const localIcons: Record<string, string | null> = {};
 const localBackups: Record<string, { file: string; size: number; created: number }[]> = {};
 function mockLine(id: string, line: string) {
@@ -289,6 +290,29 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
     case "set_server_icon":
       localIcons[args.id] = args.png;
       return null;
+    case "app_update_status":
+      return { ...mockUpdate };
+    case "set_auto_update":
+      mockUpdate.auto = args.enabled;
+      return { ...mockUpdate };
+    case "ack_app_update":
+      mockUpdate.updated_from = null;
+      return null;
+    case "check_app_update":
+    case "install_app_update": {
+      const install = cmd === "install_app_update" || mockUpdate.auto;
+      Object.assign(mockUpdate, { state: "checking", error: null });
+      emitMock("app-update", { ...mockUpdate });
+      await wait(900);
+      Object.assign(mockUpdate, { state: "available", version: "0.2.0", notes: "Auto updates, server backups and more.", last_check: Date.now() });
+      emitMock("app-update", { ...mockUpdate });
+      if (install) {
+        for (let p = 0; p <= 1; p += 0.25) { await wait(400); Object.assign(mockUpdate, { state: "downloading", progress: p }); emitMock("app-update", { ...mockUpdate }); }
+        Object.assign(mockUpdate, { state: "ready", progress: null });
+        emitMock("app-update", { ...mockUpdate });
+      }
+      return { ...mockUpdate };
+    }
     case "list_server_backups":
       return localBackups[args.id] ?? [];
     case "create_server_backup": {
