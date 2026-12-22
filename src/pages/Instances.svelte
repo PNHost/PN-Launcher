@@ -108,8 +108,8 @@
               {#if inst.loader}<span class="chip loader">{LOADER_LABEL[inst.loader]}</span>{/if}
             </button>
             <div class="info">
-              <div class="row" style="gap:6px">
-                <h3 class="clamp-1" style="flex:1">{inst.name}</h3>
+              <div class="row title">
+                <h3 class="clamp-2" title={inst.name}>{inst.name}</h3>
                 <div class="menu-wrap">
                   <button class="btn ghost sm icon" aria-label="More" onclick={(e) => { e.stopPropagation(); menu = menu === inst.id ? null : inst.id; }}><Icon name="more" size={16} /></button>
                   {#if menu === inst.id}
@@ -170,7 +170,10 @@
   .cover { position: relative; width: 100%; height: 110px; border: 0; border-radius: var(--radius) var(--radius) 0 0; cursor: pointer; display: grid; place-items: center; overflow: hidden; background: radial-gradient(circle at 30% 20%, hsl(var(--h) 70% 50% / 0.9), transparent 60%), linear-gradient(135deg, hsl(var(--h) 55% 30%), hsl(calc(var(--h) + 60) 55% 18%)); }
   .cover::after { content: ""; position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.06) 1px, transparent 1px); background-size: 16px 16px; opacity: 0.6; }
   .loader { position: absolute; top: 10px; left: 10px; z-index: 1; background: rgba(0, 0, 0, 0.45); border-color: rgba(255, 255, 255, 0.15); color: white; backdrop-filter: blur(8px); }
-  .info { padding: 12px 14px 14px; display: grid; gap: 4px; }
+  .info { padding: 12px 14px 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
+  .title { gap: 6px; align-items: flex-start; }
+  .title h3 { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
+  .info > .dim { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .small { font-size: 12px; }
   .foot { margin-top: 8px; }
   .menu-wrap { position: relative; }

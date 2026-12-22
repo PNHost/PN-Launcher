@@ -187,7 +187,7 @@
         <button class="scard card hover" class:on={selId === s.id} in:fly={{ x: -14, duration: 400, delay: i * 60 }} onclick={() => select(s.id)}>
           <div class="row">
             <span class="dot" class:on={cls === "green"} class:warn={cls === "amber" || cls === "accent"} class:off={cls === "red"}></span>
-            <h3 class="clamp-1" style="flex:1">{s.name}</h3>
+            <h3 class="clamp-1" style="flex:1;min-width:0" title={s.name}>{s.name}</h3>
             <span class="chip {cls}">{label}</span>
           </div>
           <div class="dim small clamp-1">{KIND_LABEL[s.kind]} {s.mc_version} · <span class="mono">{addr(s)}</span></div>
