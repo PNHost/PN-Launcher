@@ -74,7 +74,7 @@ jobs:
       - name: Set version and update signing
         shell: bash
         env:
-          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           node -e '
             const fs = require("fs");
@@ -86,7 +86,9 @@ jobs:
               const cargo = "src-tauri/Cargo.toml";
               fs.writeFileSync(cargo, fs.readFileSync(cargo, "utf8").replace(/^version = ".*"$/m, `version = "${c.version}"`));
             }
-            if (process.env.HAS_KEY !== "true") {
+            const key = (process.env.TAURI_SIGNING_PRIVATE_KEY || "").trim();
+            console.log("signing key:", key ? `found (${key.length} characters)` : "not found");
+            if (!key) {
               // A release without update files can never reach installed launchers, so stop here.
               if (tag) {
                 console.error("::error title=Signing key missing::The TAURI_SIGNING_PRIVATE_KEY repository secret is not available to this build, so installed launchers could not update to this release. Add it under Settings → Secrets and variables → Actions → Repository secrets, then push a new tag. See docs/RELEASING.md.");
