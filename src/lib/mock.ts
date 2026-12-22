@@ -39,6 +39,7 @@ const localServers: any[] = [
 const localLogs: Record<string, string[]> = {};
 const localPlugins: Record<string, { file: string; size: number; enabled: boolean }[]> = { survival: [{ file: "EssentialsX-2.21.0.jar", size: 1250000, enabled: true }] };
 const localProps: Record<string, string> = {};
+const mockPlayers: Record<string, any> = {};
 const mockUpdate: any = { current: "0.1.15", auto: true, state: "idle", version: null, notes: null, progress: null, error: null, last_check: null, updated_from: null, dev: false };
 const localIcons: Record<string, string | null> = {};
 const localBackups: Record<string, { file: string; size: number; created: number }[]> = {};
@@ -312,6 +313,41 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<unknown> 
         emitMock("app-update", { ...mockUpdate });
       }
       return { ...mockUpdate };
+    }
+    case "server_players": {
+      const s = localServers.find((x) => x.id === args.id);
+      const d = (mockPlayers[args.id] ??= {
+        whitelist_on: false,
+        whitelist: [{ name: "Jedijon", uuid: "6a1f2c3d-0000-4000-8000-000000000001" }],
+        ops: [{ name: "Jedijon", uuid: "6a1f2c3d-0000-4000-8000-000000000001", level: 4 }],
+        banned: [{ name: "Griefer42", uuid: "bad0bad0-0000-4000-8000-000000000042", reason: "Griefing spawn", source: "Server", created: "2026-12-20 18:02:11 +0000", expires: "forever" }],
+        banned_ips: [],
+        known: [{ name: "Jedijon", uuid: "6a1f2c3d-0000-4000-8000-000000000001" }, { name: "jeb_", uuid: "853c80ef-3c37-49fd-aa49-938b674adae6" }, { name: "Notch", uuid: "069a79f4-44e9-4726-a5be-fca90e38aaf5" }, { name: "Griefer42", uuid: "bad0bad0-0000-4000-8000-000000000042" }],
+      });
+      const running = s?.state === "running";
+      return { running, online: running ? ["Jedijon", "jeb_"] : [], online_mode: true, max_players: 10, ...d };
+    }
+    case "server_player_action": {
+      await wait(400);
+      const d = mockPlayers[args.id];
+      const t: string = args.target;
+      const find = (l: any[]) => l.find((p) => p.name.toLowerCase() === t.toLowerCase());
+      const uuid = d.known.find((p: any) => p.name.toLowerCase() === t.toLowerCase())?.uuid ?? crypto.randomUUID();
+      const drop = (k: string) => (d[k] = d[k].filter((p: any) => p.name.toLowerCase() !== t.toLowerCase()));
+      switch (args.action) {
+        case "whitelist_on": d.whitelist_on = true; break;
+        case "whitelist_off": d.whitelist_on = false; break;
+        case "whitelist_add": if (!find(d.whitelist)) d.whitelist.push({ name: t, uuid }); break;
+        case "whitelist_remove": drop("whitelist"); break;
+        case "op": if (!find(d.ops)) d.ops.push({ name: t, uuid, level: 4 }); break;
+        case "deop": drop("ops"); break;
+        case "ban": if (!find(d.banned)) d.banned.push({ name: t, uuid, reason: args.reason ?? "", source: "PN Launcher", created: "2026-12-22 03:00:00 +0000", expires: "forever" }); break;
+        case "pardon": drop("banned"); break;
+        case "ban_ip": d.banned_ips.push({ name: t, uuid: "", reason: args.reason ?? "", source: "PN Launcher", created: "2026-12-22 03:00:00 +0000", expires: "forever" }); break;
+        case "pardon_ip": drop("banned_ips"); break;
+        case "kick": break;
+      }
+      return { message: null };
     }
     case "list_server_backups":
       return localBackups[args.id] ?? [];

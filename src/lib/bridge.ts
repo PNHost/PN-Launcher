@@ -184,6 +184,21 @@ export interface AppUpdate {
   updated_from: string | null;
   dev: boolean;
 }
+export interface ServerPlayer { name: string; uuid: string }
+export interface ServerBan { name: string; uuid: string; reason: string; source: string; created: string; expires: string }
+export interface ServerPlayers {
+  running: boolean;
+  online: string[];
+  whitelist_on: boolean;
+  online_mode: boolean;
+  max_players: number;
+  whitelist: ServerPlayer[];
+  ops: (ServerPlayer & { level: number })[];
+  banned: ServerBan[];
+  banned_ips: ServerBan[];
+  known: ServerPlayer[];
+}
+export type PlayerAction = "whitelist_add" | "whitelist_remove" | "whitelist_on" | "whitelist_off" | "op" | "deop" | "ban" | "pardon" | "ban_ip" | "pardon_ip" | "kick";
 export interface ServerBackup { file: string; size: number; created: number }
 export interface LocalServerStats { state: string; memory: number; cpu: number; uptime: number }
 
@@ -282,6 +297,9 @@ export const api = {
   saveServerProperties: (id: string, text: string) => call<void>("save_server_properties", { id, text }),
   serverIcon: (id: string) => call<string | null>("get_server_icon", { id }),
   setServerIcon: (id: string, png: string | null) => call<void>("set_server_icon", { id, png }),
+  serverPlayers: (id: string) => call<ServerPlayers>("server_players", { id }),
+  serverPlayerAction: (id: string, action: PlayerAction, target = "", reason: string | null = null) =>
+    call<{ message: string | null }>("server_player_action", { id, action, target, reason }),
   serverBackups: (id: string) => call<ServerBackup[]>("list_server_backups", { id }),
   createServerBackup: (id: string) => call<ServerBackup>("create_server_backup", { id }),
   restoreServerBackup: (id: string, file: string) => call<void>("restore_server_backup", { id, file }),

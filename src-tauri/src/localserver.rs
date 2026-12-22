@@ -75,6 +75,18 @@ struct Proc {
 
 static PROCS: LazyLock<Mutex<HashMap<String, Proc>>> = LazyLock::new(Default::default);
 static LOGS: LazyLock<Mutex<HashMap<String, VecDeque<String>>>> = LazyLock::new(Default::default);
+/// Lines ever logged per server (LOGS only keeps the last ones), to find what a command printed.
+static TOTAL: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+
+/// Lines logged after `since` (a TOTAL count), oldest first.
+pub(crate) fn log_since(id: &str, since: u64) -> Vec<String> {
+    let now = TOTAL.lock().unwrap().get(id).copied().unwrap_or(0);
+    let n = now.saturating_sub(since) as usize;
+    LOGS.lock().unwrap().get(id).map(|b| b.iter().skip(b.len().saturating_sub(n)).cloned().collect()).unwrap_or_default()
+}
+pub(crate) fn log_total(id: &str) -> u64 {
+    TOTAL.lock().unwrap().get(id).copied().unwrap_or(0)
+}
 /// Servers whose software is being downloaded/installed right now.
 static INSTALLING: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
 static SYS: LazyLock<Mutex<sysinfo::System>> = LazyLock::new(|| Mutex::new(sysinfo::System::new()));
@@ -94,7 +106,7 @@ fn servers_dir() -> PathBuf {
     data_root().join("servers")
 }
 
-fn server_dir(id: &str) -> Result<PathBuf> {
+pub(crate) fn server_dir(id: &str) -> Result<PathBuf> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err(AppError::msg("Invalid server."));
     }
@@ -105,7 +117,7 @@ fn server_dir(id: &str) -> Result<PathBuf> {
     Ok(d)
 }
 
-fn read_meta(dir: &Path) -> Result<LocalServer> {
+pub(crate) fn read_meta(dir: &Path) -> Result<LocalServer> {
     let mut s: LocalServer = serde_json::from_slice(&std::fs::read(dir.join("server.json"))?)?;
     s.path = dir.to_string_lossy().into_owned();
     s.state = match PROCS.lock().unwrap().get(&s.id) {
@@ -130,6 +142,7 @@ fn push_log(app: &AppHandle, id: &str, line: &str) {
             buf.pop_front();
         }
         buf.push_back(line.to_string());
+        *TOTAL.lock().unwrap().entry(id.to_string()).or_default() += 1;
     }
     let _ = app.emit("local-server", LineEvent { id, line });
 }
@@ -817,7 +830,7 @@ pub async fn get_server_properties(id: String) -> Result<Option<String>> {
 }
 
 /// Sets one key in properties text, keeping every other line as it is.
-fn set_property(text: &str, key: &str, value: &str) -> String {
+pub(crate) fn set_property(text: &str, key: &str, value: &str) -> String {
     let mut out = String::new();
     let mut found = false;
     for l in text.lines() {
@@ -936,6 +949,7 @@ pub async fn start_local_server(app: AppHandle, state: State<'_, AppState>, id: 
         return Err(AppError::msg(format!("Port {} is already in use. Stop whatever uses it, or change the port in Settings.", s.port)));
     }
     LOGS.lock().unwrap().remove(&id);
+    crate::serverplayers::clear(&app, &id);
     let java = ensure_java(&app, &state.http, s.java_major.max(8), &id).await?;
     let mem = s.memory_mb.max(512);
     let mut args = vec![format!("-Xms{}M", mem.min(1024)), format!("-Xmx{mem}M")];
@@ -979,6 +993,9 @@ pub async fn start_local_server(app: AppHandle, state: State<'_, AppState>, id: 
                     set_state(&app, &id, "running");
                 }
                 push_log(&app, &id, &line);
+                if watch {
+                    crate::serverplayers::track(&app, &id, &line);
+                }
             }
         })
     };
@@ -991,6 +1008,7 @@ pub async fn start_local_server(app: AppHandle, state: State<'_, AppState>, id: 
     std::thread::spawn(move || {
         let code = child.wait().ok().and_then(|s| s.code());
         PROCS.lock().unwrap().remove(&id);
+        crate::serverplayers::clear(&app, &id);
         push_log(&app, &id, &match code {
             Some(0) => "Server stopped.".to_string(),
             Some(c) => format!("Server stopped (exit code {c})."),
@@ -1014,7 +1032,7 @@ fn stop_cmd(id: &str) -> &'static str {
     PROCS.lock().unwrap().get(id).map(|p| p.stop_cmd).unwrap_or("stop")
 }
 
-fn write_stdin(id: &str, command: &str) -> Result<()> {
+pub(crate) fn write_stdin(id: &str, command: &str) -> Result<()> {
     let mut procs = PROCS.lock().unwrap();
     let p = procs.get_mut(id).ok_or_else(|| AppError::msg("The server isn't running."))?;
     p.stdin.write_all(format!("{}\n", command.replace(['\n', '\r'], " ")).as_bytes())?;

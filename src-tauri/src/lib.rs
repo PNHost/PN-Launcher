@@ -13,6 +13,7 @@ mod modcheck;
 mod msa;
 mod panel;
 mod prism;
+mod serverplayers;
 mod state;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -127,6 +128,8 @@ pub fn run() {
             localserver::create_server_backup,
             localserver::restore_server_backup,
             localserver::delete_server_backup,
+            serverplayers::server_players,
+            serverplayers::server_player_action,
             panel::panel_write_file,
             panel::panel_read_file_base64,
             panel::panel_set_icon,

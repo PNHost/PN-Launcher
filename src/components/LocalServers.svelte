@@ -12,6 +12,7 @@
   import ServerPlugins from "./ServerPlugins.svelte";
   import PropertiesEditor from "./PropertiesEditor.svelte";
   import Backups from "./Backups.svelte";
+  import ServerPlayersTab from "./ServerPlayers.svelte";
   import type { Platform } from "../lib/plugins";
 
   const KIND_LABEL: Record<string, string> = { vanilla: "Vanilla", paper: "Paper", purpur: "Purpur", folia: "Folia", velocity: "Velocity", bungeecord: "BungeeCord", ...LOADER_LABEL };
@@ -22,7 +23,7 @@
   let servers = $state<LocalServer[] | null>(null);
   let stats = $state<Record<string, LocalServerStats>>({});
   let selId = $state<string | null>(null);
-  let tab = $state<"console" | "properties" | "content" | "backups" | "settings">("console");
+  let tab = $state<"console" | "players" | "properties" | "content" | "backups" | "settings">("console");
   let lines = $state<string[]>([]);
   let cmd = $state("");
   let consoleEl = $state<HTMLDivElement>();
@@ -231,6 +232,7 @@
         <div class="row" style="margin:4px 0 12px;flex-wrap:wrap">
           <div class="seg">
             <button class:on={tab === "console"} onclick={() => (tab = "console")}><Icon name="terminal" size={14} /> Console</button>
+            {#if !PROXY.includes(sel.kind)}<button class:on={tab === "players"} onclick={() => (tab = "players")}><Icon name="users" size={14} /> Players</button>{/if}
             <button class:on={tab === "properties"} onclick={() => (tab = "properties")}><Icon name="settings" size={14} /> {sel.kind === "velocity" ? "velocity.toml" : sel.kind === "bungeecord" ? "config.yml" : "Properties"}</button>
             <button class:on={tab === "content"} onclick={() => (tab = "content")}><Icon name="layers" size={14} /> {MODDED.includes(sel.kind) ? "Mods" : PLUGINS.includes(sel.kind) ? "Plugins" : "Datapacks"}</button>
             <button class:on={tab === "backups"} onclick={() => (tab = "backups")}><Icon name="archive" size={14} /> Backups</button>
@@ -250,6 +252,8 @@
             <input class="input mono" placeholder={sel.state === "running" || sel.state === "starting" ? "Type a command, e.g. op YourName (↑ for history)" : "Server offline"} bind:value={cmd} onkeydown={histKey} disabled={sel.state !== "running" && sel.state !== "starting"} />
             <button class="btn primary icon" aria-label="Send" onclick={send} disabled={sel.state !== "running" && sel.state !== "starting"}><Icon name="send" size={15} /></button>
           </div>
+        {:else if tab === "players" && !PROXY.includes(sel.kind)}
+          <ServerPlayersTab server={sel} />
         {:else if tab === "properties" && PROXY.includes(sel.kind)}
           {#if cfgText === undefined}
             <div class="skeleton" style="height:240px"></div>
