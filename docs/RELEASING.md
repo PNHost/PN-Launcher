@@ -25,7 +25,9 @@ The private key is in `~/.tauri/pn-launcher-updater.key` on the maintainer's com
 2. Name: `TAURI_SIGNING_PRIVATE_KEY`. Value: the whole contents of `~/.tauri/pn-launcher-updater.key`.
 3. Optionally add `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` with an empty value (not needed for a key without a password).
 
-Without the secret, builds still work but contain no update files, so launchers can't update to them.
+Without the secret, release (tag) builds fail with a "Signing key missing" error instead of publishing a release launchers can't update to. Builds of `main` and pull requests still work; they just contain no update files.
+
+It must be a **repository** secret on the **Actions** page. Environment, Codespaces and Dependabot secrets aren't visible to the build.
 
 Keep a backup of the private key somewhere safe. If it's lost, existing launchers can't verify new updates and must be reinstalled by hand once with a build that has a new public key.
 

@@ -69,8 +69,8 @@ jobs:
           ls -la
 
       # Release builds take their version from the tag (v0.1.16 → 0.1.16) so installed launchers
-      # see them as an update. Without the signing key (forks, pull requests) the build still
-      # works but makes no update files.
+      # see them as an update. A release build fails without the signing key; other builds
+      # (main, pull requests, forks) still work but make no update files.
       - name: Set version and update signing
         shell: bash
         env:
@@ -86,7 +86,14 @@ jobs:
               const cargo = "src-tauri/Cargo.toml";
               fs.writeFileSync(cargo, fs.readFileSync(cargo, "utf8").replace(/^version = ".*"$/m, `version = "${c.version}"`));
             }
-            if (process.env.HAS_KEY !== "true") c.bundle.createUpdaterArtifacts = false;
+            if (process.env.HAS_KEY !== "true") {
+              // A release without update files can never reach installed launchers, so stop here.
+              if (tag) {
+                console.error("::error title=Signing key missing::The TAURI_SIGNING_PRIVATE_KEY repository secret is not available to this build, so installed launchers could not update to this release. Add it under Settings → Secrets and variables → Actions → Repository secrets, then push a new tag. See docs/RELEASING.md.");
+                process.exit(1);
+              }
+              c.bundle.createUpdaterArtifacts = false;
+            }
             fs.writeFileSync(p, JSON.stringify(c, null, 2));
             console.log("version", c.version, "updater files", c.bundle.createUpdaterArtifacts);
           '
